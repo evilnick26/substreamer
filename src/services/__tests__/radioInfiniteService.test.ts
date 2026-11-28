@@ -150,6 +150,184 @@ test('returns actual appended count if the player drops unplayable tracks', asyn
   expect(mockAppendRecommendations.mock.calls[0][0]).toHaveLength(2);
 });
 
+test.each(['failed', 'fail'])(
+  'skips an unavailable recommendation with status %s and preserves bridge order',
+  async (status) => {
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ song_ids: ['a', 'b', 'c'] }),
+    })) as unknown as typeof fetch;
+
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'b'
+        ? { status, error: { code: 70, message: 'Song not found' } }
+        : { status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`) },
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(2);
+    expect(mockGetSong).toHaveBeenCalledTimes(3);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0][0].map((s: Child) => s.id))
+      .toEqual(['a', 'c']);
+    expect(mockQueue.map(s => s.id)).toEqual(['q1', 'q2', 'a', 'c']);
+
+    expect(logRadioInfinite).toHaveBeenCalledWith(
+      expect.stringMatching(/REFILL metadata-resolution-skipped .*"id":"b".*"reason":"song-not-found".*"code":70/),
+    );
+    expect(logRadioInfinite).toHaveBeenCalledWith(
+      expect.stringMatching(/REFILL metadata-resolved .*"requestedCount":3.*"resolvedCount":2.*"skippedCount":1/),
+    );
+  },
+);
+
+test('skips multiple unavailable recommendations in the same batch', async () => {
+  globalThis.fetch = jest.fn(async () => ({
+    ok: true,
+    json: async () => ({ song_ids: ['a', 'b', 'c', 'd'] }),
+  })) as unknown as typeof fetch;
+
+  mockGetSong.mockImplementation(async ({ id }: { id: string }) =>
+    id === 'a' || id === 'c'
+      ? { status: 'failed', error: { code: 70 } }
+      : { status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`) },
+  );
+
+  await expect(refillRadioInfinite()).resolves.toBe(2);
+  expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+  expect(mockAppendRecommendations.mock.calls[0][0].map((s: Child) => s.id))
+    .toEqual(['b', 'd']);
+});
+
+test('returns zero when every recommendation is unavailable', async () => {
+  const before = radioInfiniteSeedSession.getSnapshot();
+
+  mockGetSong.mockResolvedValue({
+    status: 'failed',
+    error: { code: 70, message: 'Song not found' },
+  });
+
+  await expect(refillRadioInfinite()).resolves.toBe(0);
+  expect(mockAppendRecommendations).not.toHaveBeenCalled();
+  expect(mockQueue).toHaveLength(2);
+  expect(radioInfiniteSeedSession.getSnapshot()).toEqual(before);
+
+  expect(logRadioInfinite).toHaveBeenCalledWith(
+    expect.stringMatching(/REFILL metadata-resolved .*"requestedCount":2.*"resolvedCount":0.*"skippedCount":2/),
+  );
+  expect(logRadioInfinite).toHaveBeenCalledWith(
+    expect.stringMatching(/REFILL finished .*"outcome":"all-unavailable".*"phase":"metadata-resolution".*"appendedCount":0/),
+  );
+});
+
+test.each([0, 40, 50, 999])(
+  'aborts the batch on protocol error %s',
+  async (code) => {
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'b'
+        ? { status: 'failed', error: { code, message: 'private-server-error' } }
+        : { status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`) },
+    );
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Could not resolve recommended song b',
+    );
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toHaveLength(2);
+
+    expect(logRadioInfinite).toHaveBeenCalledWith(
+      expect.stringMatching(/REFILL metadata-resolution-failed .*"reason":"protocol-error"/),
+    );
+    expect((logRadioInfinite as jest.Mock).mock.calls.flat().join(' '))
+      .not.toContain('private-server-error');
+  },
+);
+
+test('does not treat a string error code as confirmed unavailability', async () => {
+  mockGetSong.mockResolvedValue({
+    status: 'failed',
+    error: { code: '70' },
+  });
+
+  await expect(refillRadioInfinite()).rejects.toThrow(
+    'Could not resolve recommended song',
+  );
+  expect(mockAppendRecommendations).not.toHaveBeenCalled();
+});
+
+test('a thrown metadata request error remains fatal', async () => {
+  mockGetSong.mockImplementation(async ({ id }: { id: string }) => {
+    if (id === 'b') throw new Error('private-transport-error');
+    return { status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`) };
+  });
+
+  await expect(refillRadioInfinite()).rejects.toThrow('private-transport-error');
+  expect(mockAppendRecommendations).not.toHaveBeenCalled();
+  expect(mockQueue).toHaveLength(2);
+
+  expect(logRadioInfinite).toHaveBeenCalledWith(
+    expect.stringMatching(/REFILL metadata-resolution-failed .*"id":"b".*"reason":"request-failed"/),
+  );
+  expect((logRadioInfinite as jest.Mock).mock.calls.flat().join(' '))
+    .not.toContain('private-transport-error');
+});
+
+test.each(['missing', 'mismatched', 'unknown-status'])(
+  'rejects an invalid song response: %s',
+  async (kind) => {
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) => {
+      if (id !== 'b') {
+        return { status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`) };
+      }
+
+      return {
+        status: kind === 'unknown-status' ? 'unexpected' : 'ok',
+        song: kind === 'missing'
+          ? undefined
+          : song(kind === 'mismatched' ? 'wrong-id' : id, 'Artist B', 'Title B'),
+      };
+    });
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Could not resolve recommended song b',
+    );
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toHaveLength(2);
+  },
+);
+
+test('still applies musical filtering after skipping unavailable candidates', async () => {
+  globalThis.fetch = jest.fn(async () => ({
+    ok: true,
+    json: async () => ({ song_ids: ['a', 'b', 'c'] }),
+  })) as unknown as typeof fetch;
+
+  mockGetSong.mockImplementation(async ({ id }: { id: string }) => {
+    if (id === 'a') return { status: 'failed', error: { code: 70 } };
+    if (id === 'b') return { status: 'ok', song: song(id, 'Seed A', 'First') };
+    return { status: 'ok', song: song(id, 'New Artist', 'New Song') };
+  });
+
+  await expect(refillRadioInfinite()).resolves.toBe(1);
+  expect(mockAppendRecommendations.mock.calls[0][0].map((s: Child) => s.id))
+    .toEqual(['c']);
+});
+
+test('discards an entirely unavailable batch if its queue context changed', async () => {
+  mockGetSong.mockImplementation(async () => {
+    mockQueue = [...mockQueue];
+    return { status: 'failed', error: { code: 70 } };
+  });
+
+  await expect(refillRadioInfinite()).rejects.toThrow(
+    'Playback queue or session changed',
+  );
+  expect(mockAppendRecommendations).not.toHaveBeenCalled();
+
+  expect(logRadioInfinite).toHaveBeenCalledWith(
+    expect.stringMatching(/REFILL finished .*"outcome":"stale-context"/),
+  );
+});
+
 test('a failed getSong aborts the batch without modifying the queue', async () => {
   mockGetSong.mockImplementation(async ({ id }: { id: string }) => ({
     status: id === 'b' ? 'failed' : 'ok',

@@ -142,18 +142,65 @@ export async function refillRadioInfinite(): Promise<number> {
     }
 
     phase = 'metadata-resolution';
-    const resolved = await Promise.all(uniqueIds.map(async (id) => {
-      const result = await api.getSong({ id });
-      if (result.status === 'failed' || result.status === 'fail' || !result.song || result.song.id !== id) {
-        log('metadata-resolution-failed', { id });
+    const resolutionResults = await Promise.all(uniqueIds.map(async (id) => {
+      const result = await api.getSong({ id }).catch((error: unknown) => {
+        log('metadata-resolution-failed', {
+          id,
+          reason: 'request-failed',
+        });
+        throw error;
+      });
+
+      if (result.status === 'failed' || result.status === 'fail') {
+        const { error } = result as { error?: { code?: number } };
+        const code = typeof error?.code === 'number' ? error.code : null;
+
+        // Subsonic error 70 means the requested data was not found.
+        // An obsolete recommendation must not invalidate the whole batch.
+        if (code === 70) {
+          log('metadata-resolution-skipped', {
+            id,
+            reason: 'song-not-found',
+            code,
+          });
+          return null;
+        }
+
+        log('metadata-resolution-failed', {
+          id,
+          reason: 'protocol-error',
+          code,
+        });
         throw new Error(`Could not resolve recommended song ${id}.`);
       }
+
+      if (result.status !== 'ok' || !result.song || result.song.id !== id) {
+        log('metadata-resolution-failed', {
+          id,
+          reason: 'invalid-song-response',
+        });
+        throw new Error(`Could not resolve recommended song ${id}.`);
+      }
+
       return result.song;
     }));
+
+    const resolved = resolutionResults.filter((song) => song !== null);
+
+    log('metadata-resolved', {
+      requestedCount: uniqueIds.length,
+      resolvedCount: resolved.length,
+      skippedCount: uniqueIds.length - resolved.length,
+    });
 
     if (!isContextCurrent()) {
       outcome = 'stale-context';
       throw new Error('Playback queue or session changed; recommendations discarded.');
+    }
+
+    if (!resolved.length) {
+      outcome = 'all-unavailable';
+      return 0;
     }
 
     // IDs were cheaply deduplicated before getSong(); now apply the metadata
