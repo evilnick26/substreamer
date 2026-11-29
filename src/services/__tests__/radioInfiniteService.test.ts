@@ -3,6 +3,7 @@ import type { Child } from 'subsonic-api';
 
 const mockAppendRecommendations = jest.fn();
 const mockGetSong = jest.fn();
+const mockGetRandomSongs = jest.fn();
 let mockQueue: Child[] = [];
 let mockIndex = 0;
 let mockMode = 'radio';
@@ -31,7 +32,11 @@ jest.mock('../playerService', () => ({
   appendRadioInfiniteRecommendations: (...args: unknown[]) =>
     mockAppendRecommendations(...args),
 }));
-jest.mock('../subsonicService', () => ({ getApi: () => ({ getSong: mockGetSong }) }));
+jest.mock('../subsonicService', () => ({
+  getApi: () => ({ getSong: mockGetSong }),
+  getRandomSongs: (...args: unknown[]) =>
+    mockGetRandomSongs(...args),
+}));
 jest.mock('../../store/authStore', () => ({ authStore: { getState: () => mockAuth } }));
 jest.mock('../../store/offlineModeStore', () => ({ offlineModeStore: { getState: () => ({ offlineMode: mockOffline }) } }));
 jest.mock('../../store/playbackSettingsStore', () => ({
@@ -56,6 +61,18 @@ const song = (id: string, artist: string, title: string, album = 'Album'): Child
   id, artist, title, album, isDir: false, duration: 180,
 });
 const initial = () => [song('q1', 'Seed A', 'First'), song('q2', 'Seed B', 'Second')];
+
+async function waitForBridgeRequest(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    if ((globalThis.fetch as jest.Mock).mock.calls.length > 0) {
+      return;
+    }
+
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+
+  throw new Error('Expected bridge request did not start.');
+}
 
 let originalFetch: typeof globalThis.fetch;
 let infoSpy: jest.SpyInstance;
@@ -88,6 +105,8 @@ beforeEach(() => {
     legacyAuth: false, serverUrl: 'https://music.example.test',
   };
   mockGetSong.mockReset();
+  mockGetRandomSongs.mockReset();
+  mockGetRandomSongs.mockResolvedValue([]);
   mockAppendRecommendations.mockReset();
   mockGetSong.mockImplementation(async ({ id }: { id: string }) => ({
     status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`),
@@ -368,6 +387,8 @@ test('discards old session after Radio → Off → Radio and refills the new ses
   }) as unknown as typeof fetch;
 
   const oldRequest = refillRadioInfinite();
+  await waitForBridgeRequest();
+
   // The actual store increments on every *different* repeat mode, even if
   // the mode has returned to Radio by the time the network response arrives.
   mockMode = 'off';
@@ -610,7 +631,17 @@ describe('Primary seed request construction', () => {
 
     await expect(refillRadioInfinite()).resolves.toBe(2);
 
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+
+    const bodies = (globalThis.fetch as jest.Mock).mock.calls
+      .map(([, options]) => JSON.parse(options.body));
+
+    expect(bodies.map(body => body.seed_ids)).toEqual([
+      ['q2', 'q3', 'q4'],
+      ['q2', 'q1'],
+    ]);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -654,6 +685,7 @@ describe('Radio Infinite request context protection', () => {
     }) as unknown as typeof fetch;
 
     const request = refillRadioInfinite();
+    await waitForBridgeRequest();
 
     dispatcher.beginRadioQueueMutation();
 
@@ -691,6 +723,7 @@ describe('Radio Infinite request context protection', () => {
       });
 
     const request = refillRadioInfinite();
+    await waitForBridgeRequest();
 
     dispatcher.beginRadioQueueMutation();
     dispatcher.endRadioQueueMutation();
@@ -890,7 +923,7 @@ describe('Radio Infinite refill diagnostics', () => {
       json: async () => ({ song_ids: [] }),
     });
 
-    await expect(refillRadioInfinite()).rejects.toThrow('no recommendations');
+    await expect(refillRadioInfinite()).resolves.toBe(0);
     expect(events('finished')[0]).toMatchObject({
       outcome: 'empty-response',
       appendedCount: 0,
@@ -906,5 +939,250 @@ describe('Radio Infinite refill diagnostics', () => {
       outcome: 'nothing-appended',
       appendedCount: 0,
     });
+  });
+});
+
+
+describe('Progressive fallback orchestration (#088)', () => {
+  function recommendationResponse(ids: string[]) {
+    return {
+      ok: true,
+      json: async () => ({ song_ids: ids }),
+    };
+  }
+
+  function requestedSeeds(): string[][] {
+    return (globalThis.fetch as jest.Mock).mock.calls
+      .map(([, options]) => JSON.parse(options.body).seed_ids);
+  }
+
+  function appendedIds(): string[] {
+    return mockAppendRecommendations.mock.calls[0][0]
+      .map((track: Child) => track.id);
+  }
+
+  function useLongerQueue(): void {
+    mockQueue = Array.from({ length: 5 }, (_, i) =>
+      song(`q${i}`, `Queue Artist ${i}`, `Queue Title ${i}`),
+    );
+    mockIndex = 4;
+  }
+
+  test('stops after Stage 1 when the minimum is reached', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      recommendationResponse(['a', 'b', 'c', 'd', 'e']),
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(mockGetRandomSongs).not.toHaveBeenCalled();
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('accumulates recommendations across Stages 1 and 2', async () => {
+    useLongerQueue();
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockResolvedValueOnce(recommendationResponse(['c', 'd', 'e']));
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(requestedSeeds()).toEqual([
+      ['q2', 'q3', 'q4'],
+      ['q2', 'q1'],
+    ]);
+
+    expect(mockGetRandomSongs).not.toHaveBeenCalled();
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('skips Stage 2 for a single-track queue', async () => {
+    mockQueue = [song('q2', 'Primary Artist', 'Primary Song')];
+    mockIndex = 0;
+
+    mockGetRandomSongs.mockResolvedValueOnce([
+      song('r1', 'Random A', 'Random A'),
+      song('r2', 'Random B', 'Random B'),
+    ]);
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockResolvedValueOnce(recommendationResponse(['c', 'd', 'e']));
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(requestedSeeds()).toEqual([
+      ['q2'],
+      ['q2', 'r1', 'r2'],
+    ]);
+
+    expect(mockGetRandomSongs).toHaveBeenCalledTimes(1);
+    expect(mockGetRandomSongs).toHaveBeenCalledWith(10);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('progresses through all four stages when necessary', async () => {
+    useLongerQueue();
+
+    mockGetRandomSongs
+      .mockResolvedValueOnce([
+        song('r1', 'Random A', 'Random A'),
+        song('r2', 'Random B', 'Random B'),
+      ])
+      .mockResolvedValueOnce([
+        song('r1', 'Random A', 'Random A'),
+        song('r2', 'Random B', 'Random B'),
+        song('r3', 'Random C', 'Random C'),
+        song('r4', 'Random D', 'Random D'),
+      ]);
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a']))
+      .mockResolvedValueOnce(recommendationResponse(['b']))
+      .mockResolvedValueOnce(recommendationResponse(['c']))
+      .mockResolvedValueOnce(recommendationResponse(['d', 'e']));
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(requestedSeeds()).toEqual([
+      ['q2', 'q3', 'q4'],
+      ['q2', 'q1'],
+      ['q2', 'r1', 'r2'],
+      ['q4', 'r3', 'r4'],
+    ]);
+
+    expect(mockGetRandomSongs).toHaveBeenCalledTimes(2);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('retains partial success when all four stages are exhausted', async () => {
+    useLongerQueue();
+
+    mockGetRandomSongs
+      .mockResolvedValueOnce([
+        song('r1', 'Random A', 'Random A'),
+        song('r2', 'Random B', 'Random B'),
+      ])
+      .mockResolvedValueOnce([
+        song('r3', 'Random C', 'Random C'),
+        song('r4', 'Random D', 'Random D'),
+      ]);
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a']))
+      .mockResolvedValueOnce(recommendationResponse([]))
+      .mockResolvedValueOnce(recommendationResponse(['b']))
+      .mockResolvedValueOnce(recommendationResponse([]));
+
+    await expect(refillRadioInfinite()).resolves.toBe(2);
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['a', 'b']);
+  });
+
+  test('enforces the target across accumulated batches', async () => {
+    useLongerQueue();
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(
+        recommendationResponse(['a', 'b', 'c', 'd']),
+      )
+      .mockResolvedValueOnce(
+        recommendationResponse(
+          Array.from({ length: 20 }, (_, i) => `extra-${i}`),
+        ),
+      );
+
+    await expect(refillRadioInfinite()).resolves.toBe(10);
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual([
+      'a', 'b', 'c', 'd',
+      'extra-0', 'extra-1', 'extra-2',
+      'extra-3', 'extra-4', 'extra-5',
+    ]);
+  });
+
+  test('deduplicates recommendations across fallback stages', async () => {
+    useLongerQueue();
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockResolvedValueOnce(
+        recommendationResponse(['a', 'b', 'c', 'd', 'e']),
+      );
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(mockGetSong.mock.calls.map(([arg]) => arg.id))
+      .toEqual(['a', 'b', 'c', 'd', 'e']);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('revalidates accumulated tracks when duration preferences change', async () => {
+    useLongerQueue();
+
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) => ({
+      status: 'ok',
+      song: {
+        ...song(id, `Artist ${id}`, `Title ${id}`),
+        duration: id === 'a' ? 100 : 180,
+      },
+    }));
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockImplementationOnce(async () => {
+        mockMinDuration = 120;
+        return recommendationResponse(['c', 'd', 'e', 'f']);
+      });
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(appendedIds()).toEqual(['b', 'c', 'd', 'e', 'f']);
+  });
+
+  test('discards accumulated recommendations if context changes during fallback', async () => {
+    useLongerQueue();
+    const originalQueue = [...mockQueue];
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockImplementationOnce(async () => {
+        mockQueue = [...mockQueue];
+        return recommendationResponse(['c', 'd', 'e']);
+      });
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Playback queue or session changed',
+    );
+
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toEqual(originalQueue);
+  });
+
+  test('does not dispatch a bridge request for an already superseded context', async () => {
+    const request = refillRadioInfinite();
+
+    mockMode = 'off';
+    mockGeneration += 1;
+
+    await expect(request).rejects.toThrow(
+      'Playback queue or session changed',
+    );
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
   });
 });

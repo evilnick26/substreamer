@@ -9,12 +9,14 @@ import {
 } from './radioInfiniteDispatcher';
 import {
   buildRadioInfiniteSeedIds,
+  buildEarlierRadioInfiniteSeedIds,
+  buildRandomRadioInfiniteSeedIds,
   radioInfiniteSeedSession,
 } from './radioInfiniteSeed';
 import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
 import { DEFAULT_RADIO_INFINITE_REFILL_POLICY } from './radioInfinitePolicy';
 import { logRadioInfinite } from './radioInfiniteLogger';
-import { getApi } from './subsonicService';
+import { getApi, getRandomSongs } from './subsonicService';
 import { authStore } from '../store/authStore';
 import { offlineModeStore } from '../store/offlineModeStore';
 import { playbackSettingsStore } from '../store/playbackSettingsStore';
@@ -23,6 +25,8 @@ import { playerStore } from '../store/playerStore';
 const ENDPOINT = 'https://radinf.sancti.fi/radio/recommendations';
 let inFlight = false;
 let refillSequence = 0;
+
+const RANDOM_SEED_POOL_SIZE = 10;
 
 /**
  * Issue #88: process one recommendation stage without modifying
@@ -76,7 +80,7 @@ async function processRadioInfiniteStage({
   log('bridge-received', { count: ids.length, ids });
   if (!ids.length) {
     setOutcome('empty-response');
-    throw new Error('Radio bridge returned no recommendations.');
+    return [];
   }
 
   // Avoid adding recommendations already present in this queue, or repeated in this batch.
@@ -279,19 +283,136 @@ export async function refillRadioInfinite(): Promise<number> {
       { encoding: ExpoCrypto.CryptoEncoding.HEX },
     );
 
-    const eligible = await processRadioInfiniteStage({
-      username: auth.username,
-      token,
-      salt,
-      seedIds,
-      queue: originalQueue,
-      maxAccepted: DEFAULT_RADIO_INFINITE_REFILL_POLICY.target,
-      api,
-      isContextCurrent,
-      log,
-      setPhase: (value) => { phase = value; },
-      setOutcome: (value) => { outcome = value; },
-    });
+    const policy = DEFAULT_RADIO_INFINITE_REFILL_POLICY;
+    const queueIds = originalQueue.map((track) => track.id);
+    const usedSeedIds = new Set<string>();
+    let eligible: Child[] = [];
+
+    const assertCurrentContext = (): void => {
+      if (!isContextCurrent()) {
+        outcome = 'stale-context';
+        throw new Error(
+          'Playback queue or session changed; recommendations discarded.',
+        );
+      }
+    };
+
+    // Respect the user's latest duration preferences, including
+    // changes made while a fallback request was in flight.
+    const revalidateAccumulated = (): void => {
+      const { radioMinDuration, radioMaxDuration } =
+        playbackSettingsStore.getState();
+
+      eligible = filterRadioInfiniteRecommendations(
+        originalQueue,
+        eligible,
+        {
+          minDuration: radioMinDuration,
+          maxDuration: radioMaxDuration,
+        },
+        undefined,
+        policy.target,
+      );
+    };
+
+    for (const stage of [1, 2, 3, 4] as const) {
+      assertCurrentContext();
+      revalidateAccumulated();
+
+      if (eligible.length >= policy.minimum) break;
+
+      let stageSeedIds: string[];
+
+      if (stage === 1) {
+        stageSeedIds = seedIds;
+      } else if (stage === 2) {
+        stageSeedIds = buildEarlierRadioInfiniteSeedIds(
+          seed,
+          queueIds,
+        );
+      } else {
+        const previousPhase = phase;
+        phase = 'random-seed-selection';
+
+        const randomTracks = await getRandomSongs(
+          RANDOM_SEED_POOL_SIZE,
+        );
+
+        assertCurrentContext();
+        phase = previousPhase;
+        revalidateAccumulated();
+
+        if (!randomTracks?.length) {
+          log('stage-skipped', {
+            stage,
+            reason: 'random-seeds-unavailable',
+          });
+          continue;
+        }
+
+        const primaryId = stage === 3
+          ? seed.primarySeedId
+          : queueIds[queueIds.length - 1];
+
+        stageSeedIds = buildRandomRadioInfiniteSeedIds(
+          primaryId,
+          randomTracks.map((track) => track.id),
+          [...usedSeedIds],
+        );
+      }
+
+      if (!stageSeedIds.length) {
+        log('stage-skipped', {
+          stage,
+          reason: 'no-distinct-seed-context',
+        });
+        continue;
+      }
+
+      stageSeedIds.forEach((id) => usedSeedIds.add(id));
+
+      log('stage-started', {
+        stage,
+        seedIds: stageSeedIds,
+        accumulatedCount: eligible.length,
+        target: policy.target,
+        minimum: policy.minimum,
+      });
+
+      outcome = 'failed';
+
+      const batch = await processRadioInfiniteStage({
+        username: auth.username,
+        token,
+        salt,
+        seedIds: stageSeedIds,
+        queue: [...originalQueue, ...eligible],
+        maxAccepted: policy.target - eligible.length,
+        api,
+        isContextCurrent,
+        log: (event, details) => log(event, {
+          stage,
+          ...details,
+        }),
+        setPhase: (value) => { phase = value; },
+        setOutcome: (value) => { outcome = value; },
+      });
+
+      assertCurrentContext();
+
+      eligible.push(...batch);
+      revalidateAccumulated();
+
+      log('stage-finished', {
+        stage,
+        acceptedCount: batch.length,
+        accumulatedCount: eligible.length,
+        minimumReached: eligible.length >= policy.minimum,
+      });
+    }
+
+    assertCurrentContext();
+    revalidateAccumulated();
 
     if (!eligible.length) return 0;
 
