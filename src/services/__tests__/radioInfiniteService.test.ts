@@ -128,7 +128,13 @@ test('appends resolved eligible recommendations in bridge order', async () => {
   expect(mockAppendRecommendations.mock.calls[0][0].map((s: Child) => s.id)).toEqual(['a', 'b']);
   expect(mockQueue.map(s => s.id)).toEqual(['q1', 'q2', 'a', 'b']);
   const body = JSON.parse((globalThis.fetch as jest.Mock).mock.calls[0][1].body);
-  expect(body.seed_ids).toEqual(['q2', 'q1']);
+  expect(body).toEqual({
+    username: 'tester',
+    token: 'test-token',
+    salt: '0'.repeat(32),
+    seed_ids: ['q2', 'q1'],
+    count: 20,
+  });
 });
 
 test('prefilters queue IDs and duplicate bridge IDs before getSong', async () => {
@@ -1055,6 +1061,11 @@ describe('Progressive fallback orchestration (#088)', () => {
       ['q2', 'r1', 'r2'],
       ['q4', 'r3', 'r4'],
     ]);
+
+    const requestedCounts = (globalThis.fetch as jest.Mock)
+      .mock.calls.map(([, options]) => JSON.parse(options.body).count);
+
+    expect(requestedCounts).toEqual([20, 20, 20, 20]);
 
     expect(mockGetRandomSongs).toHaveBeenCalledTimes(2);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);

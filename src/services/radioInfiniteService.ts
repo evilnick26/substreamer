@@ -51,6 +51,7 @@ interface RadioInfiniteStageContext {
   readonly seedIds: readonly string[];
   readonly queue: readonly Child[];
   readonly maxAccepted: number;
+  readonly requestSize: number;
   readonly api: NonNullable<ReturnType<typeof getApi>>;
   readonly isContextCurrent: () => boolean;
   readonly log: (event: string, details: Record<string, unknown>) => void;
@@ -65,6 +66,7 @@ async function processRadioInfiniteStage({
   seedIds,
   queue,
   maxAccepted,
+  requestSize,
   api,
   isContextCurrent,
   log,
@@ -75,7 +77,13 @@ async function processRadioInfiniteStage({
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, token, salt, seed_ids: seedIds }),
+    body: JSON.stringify({
+      username,
+      token,
+      salt,
+      seed_ids: seedIds,
+      count: requestSize,
+    }),
   }).catch(() => {
     log('bridge-transport-error', {});
     throw new RecoverableRadioBridgeError(
@@ -403,6 +411,7 @@ export async function refillRadioInfinite(): Promise<number> {
         accumulatedCount: eligible.length,
         target: policy.target,
         minimum: policy.minimum,
+        requestSize: policy.requestSize,
       });
 
       outcome = 'failed';
@@ -417,6 +426,7 @@ export async function refillRadioInfinite(): Promise<number> {
           seedIds: stageSeedIds,
           queue: [...originalQueue, ...eligible],
           maxAccepted: policy.target - eligible.length,
+          requestSize: policy.requestSize,
           api,
           isContextCurrent,
           log: (event, details) => log(event, {
