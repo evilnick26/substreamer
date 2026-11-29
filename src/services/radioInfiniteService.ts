@@ -1,5 +1,6 @@
 /** Issue #77: automatic Radio Infinite queue replenishment. */
 import * as ExpoCrypto from 'expo-crypto';
+import type { Child } from 'subsonic-api';
 
 import { appendRadioInfiniteRecommendations } from './playerService';
 import {
@@ -11,6 +12,7 @@ import {
   radioInfiniteSeedSession,
 } from './radioInfiniteSeed';
 import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
+import { DEFAULT_RADIO_INFINITE_REFILL_POLICY } from './radioInfinitePolicy';
 import { logRadioInfinite } from './radioInfiniteLogger';
 import { getApi } from './subsonicService';
 import { authStore } from '../store/authStore';
@@ -21,6 +23,180 @@ import { playerStore } from '../store/playerStore';
 const ENDPOINT = 'https://radinf.sancti.fi/radio/recommendations';
 let inFlight = false;
 let refillSequence = 0;
+
+/**
+ * Issue #88: process one recommendation stage without modifying
+ * playback state or advancing the Primary seed lifecycle.
+ */
+interface RadioInfiniteStageContext {
+  readonly username: string;
+  readonly token: string;
+  readonly salt: string;
+  readonly seedIds: readonly string[];
+  readonly queue: readonly Child[];
+  readonly maxAccepted: number;
+  readonly api: NonNullable<ReturnType<typeof getApi>>;
+  readonly isContextCurrent: () => boolean;
+  readonly log: (event: string, details: Record<string, unknown>) => void;
+  readonly setPhase: (phase: string) => void;
+  readonly setOutcome: (outcome: string) => void;
+}
+
+async function processRadioInfiniteStage({
+  username,
+  token,
+  salt,
+  seedIds,
+  queue,
+  maxAccepted,
+  api,
+  isContextCurrent,
+  log,
+  setPhase,
+  setOutcome,
+}: RadioInfiniteStageContext): Promise<Child[]> {
+  setPhase('bridge-request');
+  const response = await fetch(ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, token, salt, seed_ids: seedIds }),
+  });
+  if (!response.ok) {
+    log('bridge-http-error', { status: response.status });
+    throw new Error(`Radio bridge returned HTTP ${response.status}.`);
+  }
+  setPhase('bridge-response');
+  const payload: unknown = await response.json();
+  if (!payload || typeof payload !== 'object' || !('song_ids' in payload) ||
+      !Array.isArray(payload.song_ids) ||
+      !payload.song_ids.every((id: unknown) => typeof id === 'string' && id.length > 0)) {
+    throw new Error('Radio bridge returned an invalid song list.');
+  }
+  const ids = payload.song_ids as string[];
+  log('bridge-received', { count: ids.length, ids });
+  if (!ids.length) {
+    setOutcome('empty-response');
+    throw new Error('Radio bridge returned no recommendations.');
+  }
+
+  // Avoid adding recommendations already present in this queue, or repeated in this batch.
+  const existingIds = new Set(queue.map((song) => song.id));
+  const distinctIds = [...new Set(ids)];
+  const uniqueIds = distinctIds.filter((id) => !existingIds.has(id));
+  log('prefiltered', {
+    duplicateBridgeCount: ids.length - distinctIds.length,
+    alreadyQueuedIds: distinctIds.filter((id) => existingIds.has(id)),
+    remainingIds: uniqueIds,
+  });
+  if (!uniqueIds.length) {
+    setOutcome('all-prefiltered');
+    return [];
+  }
+
+  setPhase('metadata-resolution');
+  const resolutionResults = await Promise.all(uniqueIds.map(async (id) => {
+    const result = await api.getSong({ id }).catch((error: unknown) => {
+      log('metadata-resolution-failed', {
+        id,
+        reason: 'request-failed',
+      });
+      throw error;
+    });
+
+    if (result.status === 'failed' || result.status === 'fail') {
+      const { error } = result as { error?: { code?: number } };
+      const code = typeof error?.code === 'number' ? error.code : null;
+
+      // Subsonic error 70 means the requested data was not found.
+      // An obsolete recommendation must not invalidate the whole batch.
+      if (code === 70) {
+        log('metadata-resolution-skipped', {
+          id,
+          reason: 'song-not-found',
+          code,
+        });
+        return null;
+      }
+
+      log('metadata-resolution-failed', {
+        id,
+        reason: 'protocol-error',
+        code,
+      });
+      throw new Error(`Could not resolve recommended song ${id}.`);
+    }
+
+    if (result.status !== 'ok' || !result.song || result.song.id !== id) {
+      log('metadata-resolution-failed', {
+        id,
+        reason: 'invalid-song-response',
+      });
+      throw new Error(`Could not resolve recommended song ${id}.`);
+    }
+
+    return result.song;
+  }));
+
+  const resolved = resolutionResults.filter((song) => song !== null);
+
+  log('metadata-resolved', {
+    requestedCount: uniqueIds.length,
+    resolvedCount: resolved.length,
+    skippedCount: uniqueIds.length - resolved.length,
+  });
+
+  if (!isContextCurrent()) {
+    setOutcome('stale-context');
+    throw new Error('Playback queue or session changed; recommendations discarded.');
+  }
+
+  if (!resolved.length) {
+    setOutcome('all-unavailable');
+    return [];
+  }
+
+  // IDs were cheaply deduplicated before getSong(); now apply the metadata
+  // rules against the queue and within this batch, preserving bridge order.
+  const { radioMinDuration, radioMaxDuration } =
+    playbackSettingsStore.getState();
+
+  setPhase('filtering');
+  let rejectedCount = 0;
+  const eligible = filterRadioInfiniteRecommendations(
+    queue,
+    resolved,
+    {
+      minDuration: radioMinDuration,
+      maxDuration: radioMaxDuration,
+    },
+    (candidate, reason) => {
+      rejectedCount += 1;
+      log('candidate-rejected', {
+        id: candidate.id,
+        artist: candidate.artist,
+        title: candidate.title,
+        duration: candidate.duration,
+        reason,
+      });
+    },
+    maxAccepted,
+  );
+  log('filtered', {
+    resolvedCount: resolved.length,
+    rejectedCount,
+    acceptedCount: eligible.length,
+    unexaminedCount: resolved.length - rejectedCount - eligible.length,
+    acceptedIds: eligible.map((track) => track.id),
+    minDuration: radioMinDuration,
+    maxDuration: radioMaxDuration,
+  });
+  if (!eligible.length) {
+    setOutcome('all-filtered');
+    return [];
+  }
+
+  return eligible;
+}
 
 export async function refillRadioInfinite(): Promise<number> {
   if (inFlight || !canRefillRadioInfinite()) return 0;
@@ -103,144 +279,21 @@ export async function refillRadioInfinite(): Promise<number> {
       { encoding: ExpoCrypto.CryptoEncoding.HEX },
     );
 
-    phase = 'bridge-request';
-    const response = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: auth.username, token, salt, seed_ids: seedIds }),
-    });
-    if (!response.ok) {
-      log('bridge-http-error', { status: response.status });
-      throw new Error(`Radio bridge returned HTTP ${response.status}.`);
-    }
-    phase = 'bridge-response';
-    const payload: unknown = await response.json();
-    if (!payload || typeof payload !== 'object' || !('song_ids' in payload) ||
-        !Array.isArray(payload.song_ids) ||
-        !payload.song_ids.every((id: unknown) => typeof id === 'string' && id.length > 0)) {
-      throw new Error('Radio bridge returned an invalid song list.');
-    }
-    const ids = payload.song_ids as string[];
-    log('bridge-received', { count: ids.length, ids });
-    if (!ids.length) {
-      outcome = 'empty-response';
-      throw new Error('Radio bridge returned no recommendations.');
-    }
-
-    // Avoid adding recommendations already present in this queue, or repeated in this batch.
-    const existingIds = new Set(originalQueue.map((song) => song.id));
-    const distinctIds = [...new Set(ids)];
-    const uniqueIds = distinctIds.filter((id) => !existingIds.has(id));
-    log('prefiltered', {
-      duplicateBridgeCount: ids.length - distinctIds.length,
-      alreadyQueuedIds: distinctIds.filter((id) => existingIds.has(id)),
-      remainingIds: uniqueIds,
-    });
-    if (!uniqueIds.length) {
-      outcome = 'all-prefiltered';
-      return 0;
-    }
-
-    phase = 'metadata-resolution';
-    const resolutionResults = await Promise.all(uniqueIds.map(async (id) => {
-      const result = await api.getSong({ id }).catch((error: unknown) => {
-        log('metadata-resolution-failed', {
-          id,
-          reason: 'request-failed',
-        });
-        throw error;
-      });
-
-      if (result.status === 'failed' || result.status === 'fail') {
-        const { error } = result as { error?: { code?: number } };
-        const code = typeof error?.code === 'number' ? error.code : null;
-
-        // Subsonic error 70 means the requested data was not found.
-        // An obsolete recommendation must not invalidate the whole batch.
-        if (code === 70) {
-          log('metadata-resolution-skipped', {
-            id,
-            reason: 'song-not-found',
-            code,
-          });
-          return null;
-        }
-
-        log('metadata-resolution-failed', {
-          id,
-          reason: 'protocol-error',
-          code,
-        });
-        throw new Error(`Could not resolve recommended song ${id}.`);
-      }
-
-      if (result.status !== 'ok' || !result.song || result.song.id !== id) {
-        log('metadata-resolution-failed', {
-          id,
-          reason: 'invalid-song-response',
-        });
-        throw new Error(`Could not resolve recommended song ${id}.`);
-      }
-
-      return result.song;
-    }));
-
-    const resolved = resolutionResults.filter((song) => song !== null);
-
-    log('metadata-resolved', {
-      requestedCount: uniqueIds.length,
-      resolvedCount: resolved.length,
-      skippedCount: uniqueIds.length - resolved.length,
+    const eligible = await processRadioInfiniteStage({
+      username: auth.username,
+      token,
+      salt,
+      seedIds,
+      queue: originalQueue,
+      maxAccepted: DEFAULT_RADIO_INFINITE_REFILL_POLICY.target,
+      api,
+      isContextCurrent,
+      log,
+      setPhase: (value) => { phase = value; },
+      setOutcome: (value) => { outcome = value; },
     });
 
-    if (!isContextCurrent()) {
-      outcome = 'stale-context';
-      throw new Error('Playback queue or session changed; recommendations discarded.');
-    }
-
-    if (!resolved.length) {
-      outcome = 'all-unavailable';
-      return 0;
-    }
-
-    // IDs were cheaply deduplicated before getSong(); now apply the metadata
-    // rules against the queue and within this batch, preserving bridge order.
-    const { radioMinDuration, radioMaxDuration } =
-      playbackSettingsStore.getState();
-
-    phase = 'filtering';
-    let rejectedCount = 0;
-    const eligible = filterRadioInfiniteRecommendations(
-      originalQueue,
-      resolved,
-      {
-        minDuration: radioMinDuration,
-        maxDuration: radioMaxDuration,
-      },
-      (candidate, reason) => {
-        rejectedCount += 1;
-        log('candidate-rejected', {
-          id: candidate.id,
-          artist: candidate.artist,
-          title: candidate.title,
-          duration: candidate.duration,
-          reason,
-        });
-      },
-    );
-    log('filtered', {
-      resolvedCount: resolved.length,
-      rejectedCount,
-      acceptedCount: eligible.length,
-      unexaminedCount: resolved.length - rejectedCount - eligible.length,
-      acceptedIds: eligible.map((track) => track.id),
-      minDuration: radioMinDuration,
-      maxDuration: radioMaxDuration,
-    });
-    if (!eligible.length) {
-      outcome = 'all-filtered';
-      return 0;
-    }
+    if (!eligible.length) return 0;
 
     phase = 'queue-append';
     const appended = await appendRadioInfiniteRecommendations(
