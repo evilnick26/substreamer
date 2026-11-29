@@ -29,6 +29,17 @@ let refillSequence = 0;
 const RANDOM_SEED_POOL_SIZE = 10;
 
 /**
+ * Issue #88: a bridge infrastructure failure may interrupt
+ * escalation without invalidating earlier recommendations.
+ */
+class RecoverableRadioBridgeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecoverableRadioBridgeError';
+  }
+}
+
+/**
  * Issue #88: process one recommendation stage without modifying
  * playback state or advancing the Primary seed lifecycle.
  */
@@ -64,10 +75,23 @@ async function processRadioInfiniteStage({
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, token, salt, seed_ids: seedIds }),
+  }).catch(() => {
+    log('bridge-transport-error', {});
+    throw new RecoverableRadioBridgeError(
+      'Radio bridge request failed.',
+    );
   });
+
   if (!response.ok) {
     log('bridge-http-error', { status: response.status });
-    throw new Error(`Radio bridge returned HTTP ${response.status}.`);
+
+    const message = `Radio bridge returned HTTP ${response.status}.`;
+
+    if (response.status >= 500 && response.status < 600) {
+      throw new RecoverableRadioBridgeError(message);
+    }
+
+    throw new Error(message);
   }
   setPhase('bridge-response');
   const payload: unknown = await response.json();
@@ -381,22 +405,48 @@ export async function refillRadioInfinite(): Promise<number> {
 
       outcome = 'failed';
 
-      const batch = await processRadioInfiniteStage({
-        username: auth.username,
-        token,
-        salt,
-        seedIds: stageSeedIds,
-        queue: [...originalQueue, ...eligible],
-        maxAccepted: policy.target - eligible.length,
-        api,
-        isContextCurrent,
-        log: (event, details) => log(event, {
+      let batch: Child[];
+
+      try {
+        batch = await processRadioInfiniteStage({
+          username: auth.username,
+          token,
+          salt,
+          seedIds: stageSeedIds,
+          queue: [...originalQueue, ...eligible],
+          maxAccepted: policy.target - eligible.length,
+          api,
+          isContextCurrent,
+          log: (event, details) => log(event, {
+            stage,
+            ...details,
+          }),
+          setPhase: (value) => { phase = value; },
+          setOutcome: (value) => { outcome = value; },
+        });
+      } catch (error: unknown) {
+        // Context invalidation always takes precedence over
+        // recovering previously accepted recommendations.
+        assertCurrentContext();
+
+        if (!(error instanceof RecoverableRadioBridgeError)) {
+          throw error;
+        }
+
+        revalidateAccumulated();
+
+        if (!eligible.length) {
+          throw error;
+        }
+
+        log('escalation-stopped', {
           stage,
-          ...details,
-        }),
-        setPhase: (value) => { phase = value; },
-        setOutcome: (value) => { outcome = value; },
-      });
+          reason: 'recoverable-bridge-failure',
+          accumulatedCount: eligible.length,
+        });
+
+        break;
+      }
 
       assertCurrentContext();
 

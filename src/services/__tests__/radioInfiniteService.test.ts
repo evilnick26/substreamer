@@ -1186,3 +1186,184 @@ describe('Progressive fallback orchestration (#088)', () => {
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
   });
 });
+
+
+describe('Progressive fallback failure recovery (#088)', () => {
+  function recommendationResponse(ids: string[]) {
+    return {
+      ok: true,
+      json: async () => ({ song_ids: ids }),
+    };
+  }
+
+  beforeEach(() => {
+    mockQueue = Array.from({ length: 5 }, (_, i) =>
+      song(`q${i}`, `Queue Artist ${i}`, `Queue Title ${i}`),
+    );
+    mockIndex = 4;
+  });
+
+  test.each([500, 502, 503, 504])(
+    'retains earlier recommendations after HTTP %s',
+    async (status) => {
+      (globalThis.fetch as jest.Mock)
+        .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+        .mockResolvedValueOnce({ ok: false, status });
+
+      await expect(refillRadioInfinite()).resolves.toBe(2);
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(mockGetRandomSongs).not.toHaveBeenCalled();
+      expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+      expect(mockAppendRecommendations.mock.calls[0][0]
+        .map((track: Child) => track.id))
+        .toEqual(['a', 'b']);
+
+      expect(logRadioInfinite).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /REFILL escalation-stopped .*"stage":2.*"reason":"recoverable-bridge-failure".*"accumulatedCount":2/,
+        ),
+      );
+    },
+  );
+
+  test('retains earlier recommendations after a transport failure', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockRejectedValueOnce(new Error('private-transport-error'));
+
+    await expect(refillRadioInfinite()).resolves.toBe(2);
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(mockGetRandomSongs).not.toHaveBeenCalled();
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+    expect(mockQueue.slice(-2).map(track => track.id))
+      .toEqual(['a', 'b']);
+
+    expect((logRadioInfinite as jest.Mock).mock.calls.flat().join(' '))
+      .not.toContain('private-transport-error');
+  });
+
+  test('propagates transport failure when nothing has accumulated', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockRejectedValueOnce(new Error('Network unavailable'));
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Radio bridge request failed',
+    );
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(mockGetRandomSongs).not.toHaveBeenCalled();
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+  });
+
+  test.each([400, 401, 403, 429])(
+    'does not recover from HTTP %s',
+    async (status) => {
+      (globalThis.fetch as jest.Mock)
+        .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+        .mockResolvedValueOnce({ ok: false, status });
+
+      await expect(refillRadioInfinite()).rejects.toThrow(
+        `Radio bridge returned HTTP ${status}`,
+      );
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(mockGetRandomSongs).not.toHaveBeenCalled();
+      expect(mockAppendRecommendations).not.toHaveBeenCalled();
+      expect(mockQueue).toHaveLength(5);
+    },
+  );
+
+  test('does not recover from a later-stage metadata protocol failure', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockResolvedValueOnce(recommendationResponse(['c']));
+
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'c'
+        ? { status: 'failed', error: { code: 40 } }
+        : { status: 'ok', song: song(id, `Artist ${id}`, `Title ${id}`) },
+    );
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Could not resolve recommended song c',
+    );
+
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toHaveLength(5);
+  });
+
+  test('does not recover from a malformed later-stage bridge response', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ song_ids: [123] }),
+      });
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Radio bridge returned an invalid song list',
+    );
+
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toHaveLength(5);
+  });
+
+  test('stale context takes precedence over recoverable HTTP failure', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockImplementationOnce(async () => {
+        mockQueue = [...mockQueue];
+        return { ok: false, status: 503 };
+      });
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Playback queue or session changed',
+    );
+
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toHaveLength(5);
+  });
+
+  test('revalidates accumulated tracks before recovering from failure', async () => {
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) => ({
+      status: 'ok',
+      song: {
+        ...song(id, `Artist ${id}`, `Title ${id}`),
+        duration: id === 'a' ? 100 : 180,
+      },
+    }));
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockImplementationOnce(async () => {
+        mockMinDuration = 120;
+        return { ok: false, status: 503 };
+      });
+
+    await expect(refillRadioInfinite()).resolves.toBe(1);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockQueue.slice(-1).map(track => track.id))
+      .toEqual(['b']);
+  });
+
+  test('propagates failure if updated preferences invalidate all accumulated tracks', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a', 'b']))
+      .mockImplementationOnce(async () => {
+        mockMinDuration = 240;
+        return { ok: false, status: 503 };
+      });
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Radio bridge returned HTTP 503',
+    );
+
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+    expect(mockQueue).toHaveLength(5);
+  });
+});
