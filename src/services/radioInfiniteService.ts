@@ -1,3 +1,4 @@
+import type { RadioInfinitePrimaryReplacement } from './radioInfiniteSeed';
 /** Issue #77: automatic Radio Infinite queue replenishment. */
 import * as ExpoCrypto from 'expo-crypto';
 import type { Child } from 'subsonic-api';
@@ -311,6 +312,7 @@ export async function refillRadioInfinite(): Promise<number> {
     const queueIds = originalQueue.map((track) => track.id);
     const usedSeedIds = new Set<string>();
     let eligible: Child[] = [];
+    let replacement: RadioInfinitePrimaryReplacement | undefined;
 
     const assertCurrentContext = (): void => {
       if (!isContextCurrent()) {
@@ -450,6 +452,24 @@ export async function refillRadioInfinite(): Promise<number> {
 
       assertCurrentContext();
 
+      if (
+        stage === 4 &&
+        batch.length > 0 &&
+        stageSeedIds[0] !== seed.primarySeedId
+      ) {
+        replacement = {
+          primarySeedId: stageSeedIds[0],
+          recommendationIds: batch.map((track) => track.id),
+        };
+
+        log('primary-replacement-proposed', {
+          stage,
+          previousPrimarySeedId: seed.primarySeedId,
+          proposedPrimarySeedId: replacement.primarySeedId,
+          recommendationIds: replacement.recommendationIds,
+        });
+      }
+
       eligible.push(...batch);
       revalidateAccumulated();
 
@@ -466,12 +486,26 @@ export async function refillRadioInfinite(): Promise<number> {
 
     if (!eligible.length) return 0;
 
+    // Only forward Stage 4 provenance that survived final filtering.
+    if (replacement) {
+      const eligibleIds = new Set(eligible.map((track) => track.id));
+
+      const recommendationIds = replacement.recommendationIds.filter(
+        (id) => eligibleIds.has(id),
+      );
+
+      replacement = recommendationIds.length > 0
+        ? { ...replacement, recommendationIds }
+        : undefined;
+    }
+
     phase = 'queue-append';
     const appended = await appendRadioInfiniteRecommendations(
       eligible,
       seedGeneration,
       isContextCurrent,
       refillId,
+      ...(replacement ? [replacement] : []),
     );
 
     appendedCount = appended.length;

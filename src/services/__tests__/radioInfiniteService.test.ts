@@ -1367,3 +1367,139 @@ describe('Progressive fallback failure recovery (#088)', () => {
     expect(mockQueue).toHaveLength(5);
   });
 });
+
+
+describe('Stage 4 primary replacement provenance (#088)', () => {
+  function recommendationResponse(ids: string[]) {
+    return {
+      ok: true,
+      json: async () => ({ song_ids: ids }),
+    };
+  }
+
+  beforeEach(() => {
+    mockQueue = Array.from({ length: 5 }, (_, i) =>
+      song(`q${i}`, `Queue Artist ${i}`, `Queue Title ${i}`),
+    );
+    mockIndex = 4;
+
+    mockGetRandomSongs
+      .mockResolvedValueOnce([
+        song('r1', 'Random A', 'Random A'),
+        song('r2', 'Random B', 'Random B'),
+      ])
+      .mockResolvedValueOnce([
+        song('r3', 'Random C', 'Random C'),
+        song('r4', 'Random D', 'Random D'),
+      ]);
+  });
+
+  function arrangeFourStages(stage4Ids: string[]): void {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a']))
+      .mockResolvedValueOnce(recommendationResponse(['b']))
+      .mockResolvedValueOnce(recommendationResponse(['c']))
+      .mockResolvedValueOnce(recommendationResponse(stage4Ids));
+  }
+
+  test('forwards replacement primary and Stage 4 provenance', async () => {
+    arrangeFourStages(['d', 'e']);
+
+    const previous = radioInfiniteSeedSession.getSnapshot();
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+    expect(mockAppendRecommendations.mock.calls[0][4]).toEqual({
+      primarySeedId: 'q4',
+      recommendationIds: ['d', 'e'],
+    });
+
+    // The recommendation service must not mutate the seed itself.
+    expect(radioInfiniteSeedSession.getSnapshot()).toEqual(previous);
+  });
+
+  test('does not propose replacement when Stage 4 contributes nothing', async () => {
+    arrangeFourStages([]);
+
+    await expect(refillRadioInfinite()).resolves.toBe(3);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+  });
+
+  test('does not propose replacement when Stage 4 only returns duplicates', async () => {
+    arrangeFourStages(['a', 'b', 'c']);
+
+    await expect(refillRadioInfinite()).resolves.toBe(3);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+  });
+
+  test('only forwards eligible Stage 4 recommendation IDs', async () => {
+    arrangeFourStages(['d', 'e']);
+
+    mockGetSong.mockImplementation(async ({ id }: { id: string }) => ({
+      status: 'ok',
+      song: {
+        ...song(id, `Artist ${id}`, `Title ${id}`),
+        duration: id === 'd' ? 30 : 180,
+      },
+    }));
+
+    await expect(refillRadioInfinite()).resolves.toBe(4);
+
+    expect(mockAppendRecommendations.mock.calls[0][4]).toEqual({
+      primarySeedId: 'q4',
+      recommendationIds: ['e'],
+    });
+  });
+
+  test('does not propose replacement after a Stage 4 bridge failure', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a']))
+      .mockResolvedValueOnce(recommendationResponse(['b']))
+      .mockResolvedValueOnce(recommendationResponse(['c']))
+      .mockResolvedValueOnce({ ok: false, status: 503 });
+
+    await expect(refillRadioInfinite()).resolves.toBe(3);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+  });
+
+  test('does not reset the primary when Stage 4 uses the same track', async () => {
+    mockQueue = [song('q2', 'Primary Artist', 'Primary Song')];
+    mockIndex = 0;
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a']))
+      .mockResolvedValueOnce(recommendationResponse(['b']))
+      .mockResolvedValueOnce(recommendationResponse(['c', 'd', 'e']));
+
+    await expect(refillRadioInfinite()).resolves.toBe(5);
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+  });
+
+  test('does not forward a replacement after context invalidation', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(recommendationResponse(['a']))
+      .mockResolvedValueOnce(recommendationResponse(['b']))
+      .mockResolvedValueOnce(recommendationResponse(['c']))
+      .mockImplementationOnce(async () => {
+        mockQueue = [...mockQueue];
+        return recommendationResponse(['d', 'e']);
+      });
+
+    await expect(refillRadioInfinite()).rejects.toThrow(
+      'Playback queue or session changed',
+    );
+
+    expect(mockAppendRecommendations).not.toHaveBeenCalled();
+  });
+});
