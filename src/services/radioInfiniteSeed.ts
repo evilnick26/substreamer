@@ -3,6 +3,15 @@ export interface RadioInfiniteSeed {
   readonly remainingRefills: number;
 }
 
+/**
+ * Issue #88: a provisional Stage 4 primary replacement.
+ * Commit only if at least one of its recommendations is appended.
+ */
+export interface RadioInfinitePrimaryReplacement {
+  readonly primarySeedId: string;
+  readonly recommendationIds: readonly string[];
+}
+
 export function isValidRadioInfiniteSeed(
   value: unknown,
 ): value is RadioInfiniteSeed {
@@ -85,8 +94,20 @@ export function buildRandomRadioInfiniteSeedIds(
 export function advanceRadioInfiniteSeed(
   seed: RadioInfiniteSeed,
   appendedIds: readonly string[],
+  replacement?: RadioInfinitePrimaryReplacement,
 ): RadioInfiniteSeed {
   if (appendedIds.length === 0) return seed;
+
+  if (
+    replacement &&
+    replacement.primarySeedId.trim().length > 0 &&
+    replacement.primarySeedId !== seed.primarySeedId &&
+    replacement.recommendationIds.some(
+      (id) => appendedIds.includes(id),
+    )
+  ) {
+    return createRadioInfiniteSeed(replacement.primarySeedId);
+  }
 
   if (seed.remainingRefills === 1) {
     return createRadioInfiniteSeed(appendedIds[0]);
@@ -143,6 +164,7 @@ export class RadioInfiniteSeedSession {
   completeRefill(
     generation: number,
     appendedIds: readonly string[],
+    replacement?: RadioInfinitePrimaryReplacement,
   ): boolean {
     if (
       generation !== this.generation ||
@@ -152,7 +174,11 @@ export class RadioInfiniteSeedSession {
       return false;
     }
 
-    this.seed = advanceRadioInfiniteSeed(this.seed, appendedIds);
+    this.seed = advanceRadioInfiniteSeed(
+      this.seed,
+      appendedIds,
+      replacement,
+    );
     return true;
   }
 }

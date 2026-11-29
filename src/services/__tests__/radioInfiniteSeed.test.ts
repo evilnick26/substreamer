@@ -440,3 +440,237 @@ describe('Radio Infinite fallback seed selection (#088)', () => {
     });
   });
 });
+
+
+describe('Radio Infinite Stage 4 primary replacement (#088)', () => {
+  const original = {
+    primarySeedId: 'primary',
+    remainingRefills: 3,
+  };
+
+  const replacement = {
+    primarySeedId: 'queue-tail',
+    recommendationIds: ['stage4-a', 'stage4-b'],
+  };
+
+  it.each([
+    [0, 3],
+    [0.5, 4],
+    [0.99, 5],
+  ])('establishes a replacement with fresh lifespan %s -> %s',
+    (random, lifespan) => {
+      jest.spyOn(Math, 'random').mockReturnValue(random);
+
+      expect(advanceRadioInfiniteSeed(
+        original,
+        ['stage1-a', 'stage4-b'],
+        replacement,
+      )).toEqual({
+        primarySeedId: 'queue-tail',
+        remainingRefills: lifespan,
+      });
+    },
+  );
+
+  it('does not consume the new primary lifespan immediately', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    const next = advanceRadioInfiniteSeed(
+      original,
+      ['stage4-a', 'stage4-b'],
+      replacement,
+    );
+
+    expect(next.remainingRefills).toBe(4);
+
+    expect(advanceRadioInfiniteSeed(next, ['next-refill']))
+      .toEqual({
+        primarySeedId: 'queue-tail',
+        remainingRefills: 3,
+      });
+  });
+
+  it('retains ordinary accounting if no Stage 4 tracks were appended', () => {
+    const random = jest.spyOn(Math, 'random');
+
+    expect(advanceRadioInfiniteSeed(
+      original,
+      ['stage1-a', 'stage2-a'],
+      replacement,
+    )).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+
+    expect(random).not.toHaveBeenCalled();
+  });
+
+  it('does not replace the primary for an empty append', () => {
+    expect(advanceRadioInfiniteSeed(
+      original,
+      [],
+      replacement,
+    )).toBe(original);
+  });
+
+  it('does not replace the primary for an empty Stage 4 contribution', () => {
+    expect(advanceRadioInfiniteSeed(
+      original,
+      ['stage1-a'],
+      {
+        ...replacement,
+        recommendationIds: [],
+      },
+    )).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+  });
+
+  it('gives successful Stage 4 replacement precedence over ordinary rotation', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    expect(advanceRadioInfiniteSeed(
+      { ...original, remainingRefills: 1 },
+      ['stage1-a', 'stage4-a'],
+      replacement,
+    )).toEqual({
+      primarySeedId: 'queue-tail',
+      remainingRefills: 4,
+    });
+  });
+
+  it('preserves ordinary rotation if Stage 4 contributes nothing', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    expect(advanceRadioInfiniteSeed(
+      { ...original, remainingRefills: 1 },
+      ['stage1-a', 'stage2-a'],
+      replacement,
+    )).toEqual({
+      primarySeedId: 'stage1-a',
+      remainingRefills: 4,
+    });
+  });
+
+  it('does not reset lifespan when Stage 4 reuses the existing primary', () => {
+    const random = jest.spyOn(Math, 'random');
+
+    expect(advanceRadioInfiniteSeed(
+      original,
+      ['stage4-a'],
+      {
+        ...replacement,
+        primarySeedId: 'primary',
+      },
+    )).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+
+    expect(random).not.toHaveBeenCalled();
+  });
+
+  it('ignores an invalid replacement primary ID', () => {
+    expect(advanceRadioInfiniteSeed(
+      original,
+      ['stage4-a'],
+      {
+        ...replacement,
+        primarySeedId: ' ',
+      },
+    )).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+  });
+
+  it('does not mutate the original seed or replacement proposal', () => {
+    const before = { ...original };
+    const proposal = {
+      ...replacement,
+      recommendationIds: [...replacement.recommendationIds],
+    };
+
+    advanceRadioInfiniteSeed(
+      original,
+      ['stage4-a'],
+      proposal,
+    );
+
+    expect(original).toEqual(before);
+    expect(proposal).toEqual(replacement);
+  });
+
+  it('commits a successful replacement without changing generation', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    const session = new RadioInfiniteSeedSession();
+    session.restore(original);
+
+    const { generation } = session.getSnapshot();
+
+    expect(session.completeRefill(
+      generation,
+      ['stage1-a', 'stage4-a'],
+      replacement,
+    )).toBe(true);
+
+    expect(session.getSnapshot()).toEqual({
+      seed: {
+        primarySeedId: 'queue-tail',
+        remainingRefills: 4,
+      },
+      generation,
+    });
+  });
+
+  it('rejects a replacement proposed by a superseded session', () => {
+    const session = new RadioInfiniteSeedSession();
+    session.restore(original);
+
+    const { generation } = session.getSnapshot();
+
+    session.reset('new-session');
+    const current = session.getSnapshot();
+
+    expect(session.completeRefill(
+      generation,
+      ['stage4-a'],
+      replacement,
+    )).toBe(false);
+
+    expect(session.getSnapshot()).toEqual(current);
+  });
+
+  it('rejects replacement when no tracks were appended', () => {
+    const session = new RadioInfiniteSeedSession();
+    session.restore(original);
+
+    const previous = session.getSnapshot();
+
+    expect(session.completeRefill(
+      previous.generation,
+      [],
+      replacement,
+    )).toBe(false);
+
+    expect(session.getSnapshot()).toEqual(previous);
+  });
+
+  it('cannot establish a replacement after the session is cleared', () => {
+    const session = new RadioInfiniteSeedSession();
+    session.restore(original);
+    session.clear();
+
+    const previous = session.getSnapshot();
+
+    expect(session.completeRefill(
+      previous.generation,
+      ['stage4-a'],
+      replacement,
+    )).toBe(false);
+
+    expect(session.getSnapshot()).toEqual(previous);
+  });
+});
