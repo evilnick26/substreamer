@@ -2123,7 +2123,7 @@ describe('Radio Infinite native append races', () => {
     jest.clearAllMocks();
   });
 
-  function startPendingAppend() {
+  function startPendingAppend(withReplacement = false) {
     const entered = deferred();
     const release = deferred();
 
@@ -2142,6 +2142,13 @@ describe('Radio Infinite native append races', () => {
         dispatcher.getRadioQueueRevision() === revision &&
         radioInfiniteSeedSession.getSnapshot().generation === generation &&
         playbackSettingsStore.getState().repeatMode === 'radio',
+      undefined,
+      withReplacement
+        ? {
+            primarySeedId: 'tail',
+            recommendationIds: ['recommendation'],
+          }
+        : undefined,
     );
 
     return { entered, release, append };
@@ -2196,8 +2203,61 @@ describe('Radio Infinite native append races', () => {
     expect(dispatcher.canRefillRadioInfinite()).toBe(true);
   });
 
-  it('finishes the old native append before replacing the playback queue', async () => {
-    const pending = startPendingAppend();
+  it('persists Stage 4 replacement before a waiting shuffle proceeds', async () => {
+    const pending = startPendingAppend(true);
+
+    await pending.entered.promise;
+
+    const shuffle = shuffleQueue();
+
+    try {
+      expect(dispatcher.canRefillRadioInfinite()).toBe(false);
+      expect(mockTP.setQueue).not.toHaveBeenCalled();
+
+      expect(radioInfiniteSeedSession.getSnapshot().seed).toEqual({
+        primarySeedId: 'primary',
+        remainingRefills: 3,
+      });
+
+      expect(persistRadioSeed).not.toHaveBeenCalled();
+
+      mockTP.setQueue.mockImplementationOnce(async () => {
+        const { seed } = radioInfiniteSeedSession.getSnapshot();
+
+        expect(seed.primarySeedId).toBe('tail');
+        expect(seed.remainingRefills).toBeGreaterThanOrEqual(3);
+        expect(seed.remainingRefills).toBeLessThanOrEqual(5);
+        expect(persistRadioSeed).toHaveBeenLastCalledWith(seed);
+      });
+    } finally {
+      pending.release.resolve();
+    }
+
+    await pending.append;
+    await shuffle;
+
+    expect(mockTP.setQueue).toHaveBeenCalledTimes(1);
+    expect(persistRadioSeed).toHaveBeenCalledTimes(1);
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed.primarySeedId)
+      .toBe('tail');
+
+    expect(dispatcher.canRefillRadioInfinite()).toBe(true);
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        count: 1,
+        accounted: true,
+        rotated: false,
+        primaryReplaced: true,
+      }),
+    ]);
+  });
+
+  it.each([false, true])(
+    'finishes the old native append before replacing the playback queue (Stage 4 replacement: %s)',
+    async (withReplacement) => {
+    const pending = startPendingAppend(withReplacement);
 
     await pending.entered.promise;
 
@@ -2233,13 +2293,16 @@ describe('Radio Infinite native append races', () => {
         count: 1,
         accounted: false,
         rotated: false,
+        primaryReplaced: false,
         tracks: [expect.objectContaining({ id: 'recommendation' })],
       }),
     ]);
   });
 
-  it('finishes an active native append before clearing the queue', async () => {
-    const pending = startPendingAppend();
+  it.each([false, true])(
+    'finishes an active native append before clearing the queue (Stage 4 replacement: %s)',
+    async (withReplacement) => {
+    const pending = startPendingAppend(withReplacement);
 
     await pending.entered.promise;
 
@@ -2267,6 +2330,7 @@ describe('Radio Infinite native append races', () => {
         count: 1,
         accounted: false,
         rotated: false,
+        primaryReplaced: false,
       }),
     ]);
   });
