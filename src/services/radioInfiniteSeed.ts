@@ -40,6 +40,48 @@ export function buildRadioInfiniteSeedIds(
   return [...new Set([seed.primarySeedId, ...queueIds.slice(-2)])];
 }
 
+/**
+ * Issue #88: use the two queue positions preceding the normal
+ * tail seeds. Return no seeds if this provides no new context.
+ */
+export function buildEarlierRadioInfiniteSeedIds(
+  seed: RadioInfiniteSeed,
+  queueIds: readonly string[],
+): string[] {
+  const standardIds = new Set(
+    buildRadioInfiniteSeedIds(seed, queueIds),
+  );
+
+  const earlierIds = [...new Set(queueIds.slice(-4, -2))]
+    .filter((id) => id.trim().length > 0 && !standardIds.has(id));
+
+  if (!earlierIds.length) return [];
+
+  return [seed.primarySeedId, ...earlierIds];
+}
+
+/**
+ * Issue #88: select up to two distinct random library seeds.
+ * The caller supplies previously used IDs to avoid repeated context.
+ */
+export function buildRandomRadioInfiniteSeedIds(
+  primarySeedId: string,
+  randomIds: readonly string[],
+  excludedIds: readonly string[] = [],
+): string[] {
+  if (!primarySeedId.trim()) return [];
+
+  const excluded = new Set([primarySeedId, ...excludedIds]);
+
+  const selected = [...new Set(randomIds)]
+    .filter((id) => id.trim().length > 0 && !excluded.has(id))
+    .slice(0, 2);
+
+  if (!selected.length) return [];
+
+  return [primarySeedId, ...selected];
+}
+
 export function advanceRadioInfiniteSeed(
   seed: RadioInfiniteSeed,
   appendedIds: readonly string[],

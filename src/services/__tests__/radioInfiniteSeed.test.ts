@@ -1,6 +1,8 @@
 import {
   advanceRadioInfiniteSeed,
   buildRadioInfiniteSeedIds,
+  buildEarlierRadioInfiniteSeedIds,
+  buildRandomRadioInfiniteSeedIds,
   createRadioInfiniteSeed,
   isValidRadioInfiniteSeed,
   RadioInfiniteSeedSession,
@@ -305,5 +307,136 @@ describe('Radio Infinite generation invalidation', () => {
     ).toBe(false);
 
     expect(session.getSnapshot()).toEqual(current);
+  });
+});
+
+
+describe('Radio Infinite fallback seed selection (#088)', () => {
+  const seed = {
+    primarySeedId: 'primary',
+    remainingRefills: 3,
+  };
+
+  describe('earlier queue context', () => {
+    it('uses the two positions preceding the standard tail seeds', () => {
+      expect(buildEarlierRadioInfiniteSeedIds(
+        seed,
+        ['old', 'a', 'b', 'c', 'd'],
+      )).toEqual(['primary', 'a', 'b']);
+    });
+
+    it.each([
+      [],
+      ['primary'],
+      ['a'],
+      ['a', 'b'],
+    ])('skips earlier context for short queue %#', (...queueIds) => {
+      expect(buildEarlierRadioInfiniteSeedIds(
+        seed,
+        queueIds,
+      )).toEqual([]);
+    });
+
+    it('uses one earlier track when only one is available', () => {
+      expect(buildEarlierRadioInfiniteSeedIds(
+        seed,
+        ['a', 'b', 'c'],
+      )).toEqual(['primary', 'a']);
+    });
+
+    it('skips earlier context when it repeats standard seeds', () => {
+      expect(buildEarlierRadioInfiniteSeedIds(
+        seed,
+        ['primary', 'a', 'a', 'b'],
+      )).toEqual([]);
+    });
+
+    it('deduplicates earlier tracks', () => {
+      expect(buildEarlierRadioInfiniteSeedIds(
+        seed,
+        ['a', 'a', 'b', 'c'],
+      )).toEqual(['primary', 'a']);
+    });
+
+    it('does not modify the original queue or seed', () => {
+      const queueIds = ['a', 'b', 'c', 'd'];
+
+      buildEarlierRadioInfiniteSeedIds(seed, queueIds);
+
+      expect(queueIds).toEqual(['a', 'b', 'c', 'd']);
+      expect(seed).toEqual({
+        primarySeedId: 'primary',
+        remainingRefills: 3,
+      });
+    });
+  });
+
+  describe('random library context', () => {
+    it('selects the first two suitable random IDs', () => {
+      expect(buildRandomRadioInfiniteSeedIds(
+        'primary',
+        ['a', 'b', 'c', 'd'],
+      )).toEqual(['primary', 'a', 'b']);
+    });
+
+    it('excludes the primary, duplicates and previously used seeds', () => {
+      expect(buildRandomRadioInfiniteSeedIds(
+        'primary',
+        ['primary', 'old', 'a', 'a', 'b', 'c'],
+        ['old'],
+      )).toEqual(['primary', 'a', 'b']);
+    });
+
+    it('ignores empty and whitespace-only IDs', () => {
+      expect(buildRandomRadioInfiniteSeedIds(
+        'primary',
+        ['', ' ', 'a', 'b'],
+      )).toEqual(['primary', 'a', 'b']);
+    });
+
+    it('allows one random seed when only one is suitable', () => {
+      expect(buildRandomRadioInfiniteSeedIds(
+        'primary',
+        ['primary', 'a', 'a'],
+      )).toEqual(['primary', 'a']);
+    });
+
+    it('returns no seeds when no new context is available', () => {
+      expect(buildRandomRadioInfiniteSeedIds(
+        'primary',
+        ['primary', 'old'],
+        ['old'],
+      )).toEqual([]);
+
+      expect(buildRandomRadioInfiniteSeedIds(
+        'primary',
+        [],
+      )).toEqual([]);
+    });
+
+    it('supports a replacement primary without changing active seed state', () => {
+      expect(buildRandomRadioInfiniteSeedIds(
+        'queue-tail',
+        ['old-random-a', 'old-random-b', 'new-a', 'new-b'],
+        ['primary', 'old-random-a', 'old-random-b'],
+      )).toEqual(['queue-tail', 'new-a', 'new-b']);
+
+      expect(seed.primarySeedId).toBe('primary');
+      expect(seed.remainingRefills).toBe(3);
+    });
+
+    it('does not modify the supplied random or excluded IDs', () => {
+      const randomIds = ['old', 'a', 'b', 'c'];
+      const excludedIds = ['old'];
+
+      buildRandomRadioInfiniteSeedIds(
+        'primary',
+        randomIds,
+        excludedIds,
+      );
+
+      expect(randomIds).toEqual(['old', 'a', 'b', 'c']);
+      expect(excludedIds).toEqual(['old']);
+    });
   });
 });
