@@ -358,3 +358,117 @@ describe('Radio Infinite filter diagnostics', () => {
       ]);
   });
 });
+
+
+describe('configurable refill capacity (#088)', () => {
+  it.each([0, 3, 5, 6, 10, 15])(
+    'honours a maximum acceptance capacity of %i tracks',
+    (capacity) => {
+      const queue = [song('tail')];
+      const candidates = Array.from({ length: 20 }, (_, i) =>
+        song(`candidate-${i}`),
+      );
+
+      const accepted = filterRadioInfiniteRecommendations(
+        queue,
+        candidates,
+        undefined,
+        undefined,
+        capacity,
+      );
+
+      expect(accepted.map(track => track.id)).toEqual(
+        Array.from({ length: capacity }, (_, i) => `candidate-${i}`),
+      );
+      expect(queue).toHaveLength(1);
+      expect(candidates).toHaveLength(20);
+    },
+  );
+
+  it('does not examine candidates when remaining capacity is zero', () => {
+    const onReject = jest.fn();
+
+    expect(filterRadioInfiniteRecommendations(
+      [],
+      [song('short', { duration: 30 }), song('valid')],
+      undefined,
+      onReject,
+      0,
+    )).toEqual([]);
+
+    expect(onReject).not.toHaveBeenCalled();
+  });
+
+  it('does not let rejected candidates consume remaining capacity', () => {
+    const queue = [song('tail')];
+    const candidates = [
+      song('tail'),
+      song('short', { duration: 30 }),
+      song('first'),
+      song('first'),
+      song('second'),
+      song('third'),
+      song('unused'),
+    ];
+
+    const accepted = filterRadioInfiniteRecommendations(
+      queue,
+      candidates,
+      undefined,
+      undefined,
+      3,
+    );
+
+    expect(accepted.map(track => track.id)).toEqual([
+      'first', 'second', 'third',
+    ]);
+  });
+
+  it('preserves filtering rules across accumulated fallback batches', () => {
+    const queue = [song('tail')];
+
+    const firstBatch = filterRadioInfiniteRecommendations(
+      queue,
+      [
+        song('first'),
+        song('second', {
+          artist: 'Pulp',
+          title: 'Common People',
+        }),
+      ],
+      undefined,
+      undefined,
+      5,
+    );
+
+    const secondBatch = filterRadioInfiniteRecommendations(
+      [...queue, ...firstBatch],
+      [
+        song('first'),
+        song('copy', {
+          artist: 'Pulp',
+          title: 'Common People',
+        }),
+        song('adjacent', { artist: 'Pulp' }),
+        song('third'),
+        song('fourth'),
+        song('fifth'),
+        song('unused'),
+      ],
+      undefined,
+      undefined,
+      5 - firstBatch.length,
+    );
+
+    expect(firstBatch.map(track => track.id)).toEqual([
+      'first', 'second',
+    ]);
+
+    expect(secondBatch.map(track => track.id)).toEqual([
+      'third', 'fourth', 'fifth',
+    ]);
+
+    expect([...firstBatch, ...secondBatch]).toHaveLength(5);
+    expect(queue).toHaveLength(1);
+  });
+});

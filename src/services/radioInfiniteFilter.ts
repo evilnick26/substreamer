@@ -11,6 +11,10 @@ import {
   type RadioDurationPolicy,
 } from './radioInfiniteDuration';
 
+import {
+  DEFAULT_RADIO_INFINITE_REFILL_POLICY,
+} from './radioInfinitePolicy';
+
 export type RadioFilterRejection =
   | 'duration'
   | 'duplicate-id'
@@ -26,6 +30,7 @@ export function filterRadioInfiniteRecommendations(
   candidates: readonly Child[],
   durationPolicy: Readonly<RadioDurationPolicy> = DEFAULT_RADIO_DURATION_POLICY,
   onReject?: (candidate: Child, reason: RadioFilterRejection) => void,
+  maxAccepted: number = DEFAULT_RADIO_INFINITE_REFILL_POLICY.target,
 ): Child[] {
   const ids = new Set(queue.map((song) => song.id));
   const songs = new Set(
@@ -33,7 +38,7 @@ export function filterRadioInfiniteRecommendations(
   );
 
   const accepted: Child[] = [];
-  const maxAccepted = 10;
+  if (maxAccepted <= 0) return accepted;
   let previous = queue[queue.length - 1];
 
   for (const candidate of candidates) {
