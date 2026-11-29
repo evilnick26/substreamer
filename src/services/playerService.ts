@@ -1,3 +1,4 @@
+import type { RadioInfinitePrimaryReplacement } from './radioInfiniteSeed';
 /**
  * Player service — drives the RNQP (react-native-queue-player) engine, manages
  * the queue, and keeps the Zustand playerStore in sync with native events.
@@ -1121,6 +1122,7 @@ export async function appendRadioInfiniteRecommendations(
   seedGeneration: number,
   isContextCurrent: () => boolean,
   refillId?: string,
+  replacement?: RadioInfinitePrimaryReplacement,
 ): Promise<Child[]> {
   const log = (event: string, details: Record<string, unknown>): void => {
     logRadioInfinite(`APPEND ${event} ${JSON.stringify({ refillId, ...details })}`);
@@ -1168,8 +1170,18 @@ export async function appendRadioInfiniteRecommendations(
       const accounted = radioInfiniteSeedSession.completeRefill(
         seedGeneration,
         playable.map((child) => child.id),
+        replacement,
       );
       const after = radioInfiniteSeedSession.getSnapshot();
+
+      const primaryReplaced =
+        accounted &&
+        replacement !== undefined &&
+        before.seed?.primarySeedId !== replacement.primarySeedId &&
+        after.seed?.primarySeedId === replacement.primarySeedId &&
+        replacement.recommendationIds.some(
+          (id) => playable.some((child) => child.id === id),
+        );
 
       if (accounted) {
         persistRadioSeed(after.seed);
@@ -1186,7 +1198,11 @@ export async function appendRadioInfiniteRecommendations(
         requestedGeneration: seedGeneration,
         before,
         after,
-        rotated: accounted && before.seed?.remainingRefills === 1,
+        rotated:
+          accounted &&
+          !primaryReplaced &&
+          before.seed?.remainingRefills === 1,
+        primaryReplaced,
       });
 
       return playable;

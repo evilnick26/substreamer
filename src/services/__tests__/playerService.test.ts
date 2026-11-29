@@ -1717,7 +1717,13 @@ describe('Radio Infinite guarded append', () => {
     jest.clearAllMocks();
   });
 
-  function append(tracks: Child[]): Promise<Child[]> {
+  function append(
+    tracks: Child[],
+    replacement?: {
+      readonly primarySeedId: string;
+      readonly recommendationIds: readonly string[];
+    },
+  ): Promise<Child[]> {
     const { generation } = radioInfiniteSeedSession.getSnapshot();
     const revision = dispatcher.getRadioQueueRevision();
 
@@ -1728,6 +1734,8 @@ describe('Radio Infinite guarded append', () => {
         dispatcher.getRadioQueueRevision() === revision &&
         radioInfiniteSeedSession.getSnapshot().generation === generation &&
         playbackSettingsStore.getState().repeatMode === 'radio',
+      undefined,
+      replacement,
     );
   }
 
@@ -1817,6 +1825,165 @@ describe('Radio Infinite guarded append', () => {
         after: expect.objectContaining({ seed }),
       }),
     ]);
+  });
+
+  it('persists a successful Stage 4 primary replacement', async () => {
+    const tracks = [makeChild('earlier'), makeChild('stage4')];
+
+    await expect(append(tracks, {
+      primarySeedId: 'tail',
+      recommendationIds: ['stage4'],
+    })).resolves.toEqual(tracks);
+
+    const { seed } = radioInfiniteSeedSession.getSnapshot();
+
+    expect(seed.primarySeedId).toBe('tail');
+    expect(seed.remainingRefills).toBeGreaterThanOrEqual(3);
+    expect(seed.remainingRefills).toBeLessThanOrEqual(5);
+
+    expect(mockTP.addToQueue).toHaveBeenCalledTimes(1);
+    expect(persistRadioSeed).toHaveBeenCalledTimes(1);
+    expect(persistRadioSeed).toHaveBeenLastCalledWith(seed);
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        count: 2,
+        accounted: true,
+        rotated: false,
+        primaryReplaced: true,
+        after: expect.objectContaining({ seed }),
+      }),
+    ]);
+  });
+
+  it('does not replace the primary if Stage 4 tracks are unplayable', async () => {
+    (getStreamUrl as jest.Mock).mockImplementation(
+      (id: string) =>
+        id === 'stage4' ? null : 'https://example.com/stream.mp3',
+    );
+
+    const earlier = makeChild('earlier');
+
+    await expect(append(
+      [earlier, makeChild('stage4')],
+      {
+        primarySeedId: 'tail',
+        recommendationIds: ['stage4'],
+      },
+    )).resolves.toEqual([earlier]);
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+
+    expect(persistRadioSeed).toHaveBeenLastCalledWith({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        accounted: true,
+        rotated: false,
+        primaryReplaced: false,
+      }),
+    ]);
+  });
+
+  it('gives successful Stage 4 replacement precedence over rotation', async () => {
+    radioInfiniteSeedSession.restore({
+      primarySeedId: 'primary',
+      remainingRefills: 1,
+    });
+
+    await append(
+      [makeChild('earlier'), makeChild('stage4')],
+      {
+        primarySeedId: 'tail',
+        recommendationIds: ['stage4'],
+      },
+    );
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed.primarySeedId)
+      .toBe('tail');
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        accounted: true,
+        rotated: false,
+        primaryReplaced: true,
+      }),
+    ]);
+  });
+
+  it('preserves ordinary rotation when Stage 4 tracks are unplayable', async () => {
+    radioInfiniteSeedSession.restore({
+      primarySeedId: 'primary',
+      remainingRefills: 1,
+    });
+
+    (getStreamUrl as jest.Mock).mockImplementation(
+      (id: string) =>
+        id === 'stage4' ? null : 'https://example.com/stream.mp3',
+    );
+
+    await append(
+      [makeChild('earlier'), makeChild('stage4')],
+      {
+        primarySeedId: 'tail',
+        recommendationIds: ['stage4'],
+      },
+    );
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed.primarySeedId)
+      .toBe('earlier');
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        accounted: true,
+        rotated: true,
+        primaryReplaced: false,
+      }),
+    ]);
+  });
+
+  it('does not commit a replacement if native append fails', async () => {
+    const previous = radioInfiniteSeedSession.getSnapshot();
+
+    mockTP.addToQueue.mockRejectedValueOnce(
+      new Error('Native append failed'),
+    );
+
+    await expect(append(
+      [makeChild('stage4')],
+      {
+        primarySeedId: 'tail',
+        recommendationIds: ['stage4'],
+      },
+    )).rejects.toThrow('Native append failed');
+
+    expect(radioInfiniteSeedSession.getSnapshot()).toEqual(previous);
+    expect(persistRadioSeed).not.toHaveBeenCalled();
+    expect(dispatcher.canRefillRadioInfinite()).toBe(false);
+  });
+
+  it('does not commit a replacement if nothing is playable', async () => {
+    const previous = radioInfiniteSeedSession.getSnapshot();
+
+    (getStreamUrl as jest.Mock).mockReturnValue(null);
+
+    await expect(append(
+      [makeChild('stage4')],
+      {
+        primarySeedId: 'tail',
+        recommendationIds: ['stage4'],
+      },
+    )).resolves.toEqual([]);
+
+    expect(radioInfiniteSeedSession.getSnapshot()).toEqual(previous);
+    expect(persistRadioSeed).not.toHaveBeenCalled();
+    expect(mockTP.addToQueue).not.toHaveBeenCalled();
   });
 
   it('does not consume lifespan for an empty recommendation batch', async () => {
