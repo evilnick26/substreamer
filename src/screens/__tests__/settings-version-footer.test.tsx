@@ -129,3 +129,17 @@ test('existing Settings links and welcome-guide controls remain functional', () 
   expect(mockShowOnboarding).toHaveBeenCalledTimes(1);
   expect(clientUpdateChecker.check).not.toHaveBeenCalled();
 });
+
+test('Radio Infinite has a dedicated Settings destination (#99)', () => {
+  render(<SettingsScreen />);
+
+  expect(screen.getByText('Radio Infinite')).toBeTruthy();
+  expect(screen.getByText(
+    'Progression styles, duration limits and offline behaviour',
+  )).toBeTruthy();
+
+  fireEvent.press(screen.getByText('Radio Infinite'));
+
+  expect(mockPush).toHaveBeenCalledTimes(1);
+  expect(mockPush).toHaveBeenCalledWith('/settings-radio-infinite');
+});

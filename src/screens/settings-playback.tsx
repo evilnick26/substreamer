@@ -14,7 +14,6 @@ import { PlaybackModeCard } from '../components/settings/PlaybackModeCard';
 import { PlayerControlsCard } from '../components/settings/PlayerControlsCard';
 import { RemoteControlsCard } from '../components/settings/RemoteControlsCard';
 import { ReplayGainCard } from '../components/settings/ReplayGainCard';
-import { RadioInfiniteCard } from '../components/settings/RadioInfiniteCard';
 import { SkipIntervalsCard } from '../components/settings/SkipIntervalsCard';
 import { StreamingCard } from '../components/settings/StreamingCard';
 import { StreamFormatSheet } from '../components/StreamFormatSheet';
@@ -22,10 +21,6 @@ import { useTheme } from '../hooks/useTheme';
 import { useThemedAlert } from '../hooks/useThemedAlert';
 import { applyLookaheadCacheConfig, applyPlaybackMode, applyReplayGain, updateRemoteCapabilities } from '../services/playerService';
 import { playbackSettingsStore } from '../store/playbackSettingsStore';
-import {
-  DEFAULT_RADIO_MIN_DURATION,
-  DEFAULT_RADIO_MAX_DURATION,
-} from '../services/radioInfiniteDuration';
 import { settingsStyles } from '../styles/settingsStyles';
 
 export function SettingsPlaybackScreen() {
@@ -52,9 +47,6 @@ export function SettingsPlaybackScreen() {
   const playbackMode = playbackSettingsStore((s) => s.playbackMode);
   const crossfadeDurationMs = playbackSettingsStore((s) => s.crossfadeDurationMs);
   const replayGainMode = playbackSettingsStore((s) => s.replayGainMode);
-  const radioOfflineFallback = playbackSettingsStore((s) => s.radioOfflineFallback);
-  const radioMinDuration = playbackSettingsStore((s) => s.radioMinDuration);
-  const radioMaxDuration = playbackSettingsStore((s) => s.radioMaxDuration);
 
   const isDefault =
     maxBitRate === null &&
@@ -71,10 +63,7 @@ export function SettingsPlaybackScreen() {
     lookaheadCount === 3 &&
     playbackMode === 'gapless' &&
     crossfadeDurationMs === 5000 &&
-    replayGainMode === 'off' &&
-    radioOfflineFallback === 'all' &&
-    radioMinDuration === DEFAULT_RADIO_MIN_DURATION &&
-    radioMaxDuration === DEFAULT_RADIO_MAX_DURATION;
+    replayGainMode === 'off';
 
   const handleResetDefaults = useCallback(() => {
     confirm({
@@ -99,8 +88,6 @@ export function SettingsPlaybackScreen() {
         s.setPlaybackMode('gapless');
         s.setCrossfadeDurationMs(5000);
         s.setReplayGainMode('off');
-        s.setRadioOfflineFallback('all');
-        s.resetRadioDurationLimits();
         updateRemoteCapabilities();
         void applyLookaheadCacheConfig();
         void applyPlaybackMode();
@@ -121,7 +108,6 @@ export function SettingsPlaybackScreen() {
           <DownloadingCard />
           <EqualizerCard />
           <ReplayGainCard />
-          <RadioInfiniteCard />
           <PlaybackModeCard />
           <LookaheadCacheCard />
           <PlayerControlsCard />

@@ -813,6 +813,10 @@ export default function RootLayout() {
           options={{ ...blurHeaderOptions, title: i18n.t('soundPlayback'), headerBackTitle: i18n.t('settings') }}
         />
         <Stack.Screen
+          name="settings-radio-infinite"
+          options={{ ...blurHeaderOptions, title: i18n.t('radioInfiniteSettings'), headerBackTitle: i18n.t('settings') }}
+        />
+        <Stack.Screen
           name="file-explorer"
           options={{ ...blurHeaderOptions, title: i18n.t('fileExplorer'), headerBackTitle: i18n.t('settings') }}
         />

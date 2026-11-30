@@ -249,6 +249,7 @@
   "equalizerDeletePreset": "Delete \"{{name}}\"",
   "replayGain": "ReplayGain",
   "radioInfiniteSettings": "Radio Infinite",
+  "radioInfiniteSettingsSubtitle": "Progression styles, duration limits and offline behaviour",
   "radioInfiniteOfflineFallbackLabel": "When offline mode enabled, set Repeat Mode to",
   "radioInfiniteFallbackDropdownLabel": "Repeat Mode",
   "radioInfiniteFallbackAll": "Repeat All",
