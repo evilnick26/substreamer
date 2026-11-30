@@ -307,6 +307,11 @@ export async function refillRadioInfinite(): Promise<number> {
   let phase = 'authentication';
   let outcome = 'failed';
   let appendedCount = 0;
+  let escalationReason:
+    | 'minimum-reached'
+    | 'stages-exhausted'
+    | 'recoverable-bridge-failure'
+    | null = null;
 
   inFlight = true;
   try {
@@ -358,7 +363,17 @@ export async function refillRadioInfinite(): Promise<number> {
           minDuration: radioMinDuration,
           maxDuration: radioMaxDuration,
         },
-        undefined,
+        (candidate, reason) => {
+          log('accumulated-candidate-rejected', {
+            id: candidate.id,
+            artist: candidate.artist,
+            title: candidate.title,
+            duration: candidate.duration,
+            reason,
+            minDuration: radioMinDuration,
+            maxDuration: radioMaxDuration,
+          });
+        },
         policy.target,
       );
     };
@@ -465,6 +480,8 @@ export async function refillRadioInfinite(): Promise<number> {
           throw error;
         }
 
+        escalationReason = 'recoverable-bridge-failure';
+
         log('escalation-stopped', {
           stage,
           reason: 'recoverable-bridge-failure',
@@ -508,6 +525,12 @@ export async function refillRadioInfinite(): Promise<number> {
     assertCurrentContext();
     revalidateAccumulated();
 
+    if (escalationReason === null) {
+      escalationReason = eligible.length >= policy.minimum
+        ? 'minimum-reached'
+        : 'stages-exhausted';
+    }
+
     if (!eligible.length) return 0;
 
     // Only forward Stage 4 provenance that survived final filtering.
@@ -537,7 +560,12 @@ export async function refillRadioInfinite(): Promise<number> {
     return appendedCount;
   } finally {
     inFlight = false;
-    log('finished', { outcome, phase, appendedCount });
+    log('finished', {
+      outcome,
+      phase,
+      appendedCount,
+      escalationReason,
+    });
     // Reassess only when the request's context was superseded.
     if (hasContextChanged()) {
       requestRadioInfiniteRefill();

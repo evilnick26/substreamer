@@ -805,6 +805,53 @@ describe('Radio Infinite request context protection', () => {
   });
 });
 
+function readRefillDiagnosticEvents(event: string) {
+  const prefix = `REFILL ${event} `;
+
+  return (logRadioInfinite as jest.Mock).mock.calls
+    .map(([line]: [string]) => line)
+    .filter((line: string) => line.startsWith(prefix))
+    .map((line: string) => JSON.parse(line.slice(prefix.length)));
+}
+
+function expectEscalationReason(
+  reason:
+    | 'minimum-reached'
+    | 'stages-exhausted'
+    | 'recoverable-bridge-failure'
+    | null,
+): void {
+  const started = readRefillDiagnosticEvents('started');
+  const finished = readRefillDiagnosticEvents('finished');
+
+  expect(started).toHaveLength(1);
+  expect(finished).toHaveLength(1);
+
+  expect(finished[0]).toMatchObject({
+    refillId: started[0].refillId,
+    escalationReason: reason,
+  });
+}
+
+function expectAccumulatedDurationRejection(): void {
+  const [started] = readRefillDiagnosticEvents('started');
+
+  expect(
+    readRefillDiagnosticEvents('accumulated-candidate-rejected'),
+  ).toEqual([
+    expect.objectContaining({
+      refillId: started.refillId,
+      id: 'a',
+      artist: 'Artist a',
+      title: 'Title a',
+      duration: 100,
+      reason: 'duration',
+      minDuration: 120,
+      maxDuration: 480,
+    }),
+  ]);
+}
+
 describe('Radio Infinite refill diagnostics', () => {
   function events(event: string) {
     const prefix = `REFILL ${event} `;
@@ -841,6 +888,7 @@ describe('Radio Infinite refill diagnostics', () => {
       refillId: started.refillId,
       outcome: 'appended',
       appendedCount: 2,
+      escalationReason: 'stages-exhausted',
     });
   });
 
@@ -910,6 +958,7 @@ describe('Radio Infinite refill diagnostics', () => {
       outcome: 'failed',
       phase: 'bridge-request',
       appendedCount: 0,
+      escalationReason: null,
     });
 
     const output = JSON.stringify((logRadioInfinite as jest.Mock).mock.calls);
@@ -936,6 +985,7 @@ describe('Radio Infinite refill diagnostics', () => {
       outcome: 'failed',
       phase: 'metadata-resolution',
       appendedCount: 0,
+      escalationReason: null,
     });
   });
 
@@ -949,6 +999,7 @@ describe('Radio Infinite refill diagnostics', () => {
     expect(events('finished')[0]).toMatchObject({
       outcome: 'empty-response',
       appendedCount: 0,
+      escalationReason: 'stages-exhausted',
     });
   });
 
@@ -960,6 +1011,7 @@ describe('Radio Infinite refill diagnostics', () => {
     expect(events('finished')[0]).toMatchObject({
       outcome: 'nothing-appended',
       appendedCount: 0,
+      escalationReason: 'stages-exhausted',
     });
   });
 });
@@ -1001,6 +1053,11 @@ describe('Progressive fallback orchestration (#088)', () => {
     expect(mockGetRandomSongs).not.toHaveBeenCalled();
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+
+    expectEscalationReason('minimum-reached');
+    expect(readRefillDiagnosticEvents(
+      'accumulated-candidate-rejected',
+    )).toEqual([]);
   });
 
   test('accumulates recommendations across Stages 1 and 2', async () => {
@@ -1020,6 +1077,11 @@ describe('Progressive fallback orchestration (#088)', () => {
     expect(mockGetRandomSongs).not.toHaveBeenCalled();
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+
+    expectEscalationReason('minimum-reached');
+    expect(readRefillDiagnosticEvents(
+      'accumulated-candidate-rejected',
+    )).toEqual([]);
   });
 
   test('skips Stage 2 for a single-track queue', async () => {
@@ -1046,6 +1108,11 @@ describe('Progressive fallback orchestration (#088)', () => {
     expect(mockGetRandomSongs).toHaveBeenCalledWith(10);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+
+    expectEscalationReason('minimum-reached');
+    expect(readRefillDiagnosticEvents(
+      'accumulated-candidate-rejected',
+    )).toEqual([]);
   });
 
   test('progresses through all four stages when necessary', async () => {
@@ -1086,6 +1153,11 @@ describe('Progressive fallback orchestration (#088)', () => {
     expect(mockGetRandomSongs).toHaveBeenCalledTimes(2);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(appendedIds()).toEqual(['a', 'b', 'c', 'd', 'e']);
+
+    expectEscalationReason('minimum-reached');
+    expect(readRefillDiagnosticEvents(
+      'accumulated-candidate-rejected',
+    )).toEqual([]);
   });
 
   test('retains partial success when all four stages are exhausted', async () => {
@@ -1112,6 +1184,8 @@ describe('Progressive fallback orchestration (#088)', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(4);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(appendedIds()).toEqual(['a', 'b']);
+
+    expectEscalationReason('stages-exhausted');
   });
 
   test('enforces the target across accumulated batches', async () => {
@@ -1178,6 +1252,9 @@ describe('Progressive fallback orchestration (#088)', () => {
 
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(appendedIds()).toEqual(['b', 'c', 'd', 'e', 'f']);
+
+    expectAccumulatedDurationRejection();
+    expectEscalationReason('minimum-reached');
   });
 
   test('discards accumulated recommendations if context changes during fallback', async () => {
@@ -1197,6 +1274,8 @@ describe('Progressive fallback orchestration (#088)', () => {
 
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
     expect(mockQueue).toEqual(originalQueue);
+
+    expectEscalationReason(null);
   });
 
   test('does not dispatch a bridge request for an already superseded context', async () => {
@@ -1211,6 +1290,8 @@ describe('Progressive fallback orchestration (#088)', () => {
 
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
+
+    expectEscalationReason(null);
   });
 });
 
@@ -1252,6 +1333,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
           /REFILL escalation-stopped .*"stage":2.*"reason":"recoverable-bridge-failure".*"accumulatedCount":2/,
         ),
       );
+
+      expectEscalationReason('recoverable-bridge-failure');
     },
   );
 
@@ -1271,6 +1354,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
 
     expect((logRadioInfinite as jest.Mock).mock.calls.flat().join(' '))
       .not.toContain('private-transport-error');
+
+    expectEscalationReason('recoverable-bridge-failure');
   });
 
   test('propagates transport failure when nothing has accumulated', async () => {
@@ -1284,6 +1369,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     expect(mockGetRandomSongs).not.toHaveBeenCalled();
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
+
+    expectEscalationReason(null);
   });
 
   test.each([400, 401, 403, 429])(
@@ -1301,6 +1388,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
       expect(mockGetRandomSongs).not.toHaveBeenCalled();
       expect(mockAppendRecommendations).not.toHaveBeenCalled();
       expect(mockQueue).toHaveLength(5);
+
+      expectEscalationReason(null);
     },
   );
 
@@ -1321,6 +1410,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
 
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
     expect(mockQueue).toHaveLength(5);
+
+    expectEscalationReason(null);
   });
 
   test('does not recover from a malformed later-stage bridge response', async () => {
@@ -1337,6 +1428,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
 
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
     expect(mockQueue).toHaveLength(5);
+
+    expectEscalationReason(null);
   });
 
   test('stale context takes precedence over recoverable HTTP failure', async () => {
@@ -1353,6 +1446,8 @@ describe('Progressive fallback failure recovery (#088)', () => {
 
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
     expect(mockQueue).toHaveLength(5);
+
+    expectEscalationReason(null);
   });
 
   test('revalidates accumulated tracks before recovering from failure', async () => {
@@ -1376,6 +1471,9 @@ describe('Progressive fallback failure recovery (#088)', () => {
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
     expect(mockQueue.slice(-1).map(track => track.id))
       .toEqual(['b']);
+
+    expectAccumulatedDurationRejection();
+    expectEscalationReason('recoverable-bridge-failure');
   });
 
   test('propagates failure if updated preferences invalidate all accumulated tracks', async () => {
@@ -1392,6 +1490,21 @@ describe('Progressive fallback failure recovery (#088)', () => {
 
     expect(mockAppendRecommendations).not.toHaveBeenCalled();
     expect(mockQueue).toHaveLength(5);
+
+    expectEscalationReason(null);
+
+    const rejected = readRefillDiagnosticEvents(
+      'accumulated-candidate-rejected',
+    );
+    expect(rejected).toHaveLength(2);
+    expect(rejected.map(event => event.id)).toEqual(['a', 'b']);
+    for (const event of rejected) {
+      expect(event).toMatchObject({
+        reason: 'duration',
+        minDuration: 240,
+        maxDuration: 480,
+      });
+    }
   });
 });
 
@@ -1653,6 +1766,8 @@ describe('Progression style policies (#088)', () => {
       expect(requestedCounts()).toEqual([requestSize]);
       expect(mockGetRandomSongs).not.toHaveBeenCalled();
       expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+      expectEscalationReason('minimum-reached');
     },
   );
 
@@ -1681,6 +1796,8 @@ describe('Progression style policies (#088)', () => {
       expect(mockAppendRecommendations.mock.calls[0][0])
         .toHaveLength(minimum);
       expect(mockGetRandomSongs).not.toHaveBeenCalled();
+
+      expectEscalationReason('minimum-reached');
     },
   );
 
