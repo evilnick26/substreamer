@@ -53,13 +53,20 @@ jest.mock('../../store/playerStore', () => ({
   playerStore: { getState: () => ({ queue: mockQueue, currentTrackIndex: mockIndex }) },
 }));
 
-import { refillRadioInfinite } from '../radioInfiniteService';
+import {
+  refillRadioInfinite,
+  requestRadioInfiniteRefill,
+} from '../radioInfiniteService';
 import {
   getRadioInfiniteProgressionStyle,
   setRadioInfiniteProgressionStyle,
+  setRadioInfiniteRefillPolicy,
+  resetRadioInfiniteRefillPolicy,
+  resetAllRadioInfiniteRefillPolicies,
 } from '../radioInfinitePolicy';
 import type {
   RadioInfiniteProgressionStyle,
+  RadioInfiniteRefillPolicy,
 } from '../radioInfinitePolicy';
 import { logRadioInfinite } from '../radioInfiniteLogger';
 import { radioInfiniteSeedSession } from '../radioInfiniteSeed';
@@ -94,6 +101,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  resetAllRadioInfiniteRefillPolicies();
   setRadioInfiniteProgressionStyle('balanced');
   (logRadioInfinite as jest.Mock).mockClear();
   mockQueue = initial();
@@ -1535,6 +1543,7 @@ describe('Progression style policies (#088)', () => {
     ['adventurous', 5, 3, 10],
     ['balanced', 10, 5, 20],
     ['considered', 15, 10, 30],
+    ['user-defined', 10, 5, 20],
   ];
 
   function candidateIds(prefix: string, count: number): string[] {
@@ -1754,6 +1763,444 @@ describe('Progression style policies (#088)', () => {
     await expect(refillRadioInfinite()).resolves.toBe(3);
 
     expect(requestedCounts()).toEqual([20, 20, 8]);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(2);
+
+    expect(radioInfiniteSeedSession.getSnapshot()).toEqual({
+      seed: {
+        primarySeedId: 'q2',
+        remainingRefills: 1,
+      },
+      generation: seedBefore.generation,
+    });
+  });
+});
+
+
+describe('Configurable refill policies (#088)', () => {
+  const thresholds: Array<
+    [RadioInfiniteProgressionStyle, number]
+  > = [
+    ['spontaneous', 1],
+    ['adventurous', 2],
+    ['balanced', 3],
+    ['considered', 4],
+    ['user-defined', 3],
+  ];
+
+  const customPolicy: RadioInfiniteRefillPolicy = {
+    target: 4,
+    minimum: 2,
+    requestSize: 7,
+    refillThreshold: 6,
+  };
+
+  function useQueueWithUpcoming(upcoming: number): void {
+    mockQueue = Array.from(
+      { length: upcoming + 5 },
+      (_, index) =>
+        song(
+          `q${index}`,
+          `Queue Artist ${index}`,
+          `Queue Title ${index}`,
+        ),
+    );
+    mockIndex = 4;
+  }
+
+  function response(prefix: string, count: number) {
+    return {
+      ok: true,
+      json: async () => ({
+        song_ids: Array.from(
+          { length: count },
+          (_, index) => `${prefix}-${index}`,
+        ),
+      }),
+    };
+  }
+
+  function requestedCounts(): number[] {
+    return (globalThis.fetch as jest.Mock).mock.calls
+      .map(([, options]) => JSON.parse(options.body).count);
+  }
+
+  function refillEvents(event: string): Record<string, unknown>[] {
+    const prefix = `REFILL ${event} `;
+
+    return (logRadioInfinite as jest.Mock).mock.calls
+      .map(([message]) => message as string)
+      .filter(message => message.startsWith(prefix))
+      .map(message => JSON.parse(message.slice(prefix.length)));
+  }
+
+  async function waitForCompletedRefills(
+    expected: number,
+  ): Promise<void> {
+    for (let i = 0; i < 100; i += 1) {
+      if (refillEvents('finished').length >= expected) {
+        return;
+      }
+
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+
+    throw new Error('Expected logical refill did not finish.');
+  }
+
+  afterEach(() => {
+    resetAllRadioInfiniteRefillPolicies();
+    setRadioInfiniteProgressionStyle('balanced');
+  });
+
+  test.each(thresholds)(
+    '%s direct refill respects its factory threshold of %i',
+    async (style, threshold) => {
+      setRadioInfiniteProgressionStyle(style);
+      useQueueWithUpcoming(threshold + 1);
+
+      await expect(refillRadioInfinite()).resolves.toBe(0);
+
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(mockAppendRecommendations).not.toHaveBeenCalled();
+
+      // Advance playback by one track to reach the threshold.
+      mockIndex += 1;
+
+      (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+        response('candidate', 30),
+      );
+
+      expect(await refillRadioInfinite()).toBeGreaterThan(0);
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+      expect(refillEvents('started')).toEqual([
+        expect.objectContaining({
+          progressionStyle: style,
+          refillThreshold: threshold,
+          upcoming: threshold,
+        }),
+      ]);
+    },
+  );
+
+  test.each(thresholds)(
+    '%s automatic refill respects its factory threshold of %i',
+    async (style, threshold) => {
+      setRadioInfiniteProgressionStyle(style);
+      useQueueWithUpcoming(threshold + 1);
+
+      requestRadioInfiniteRefill();
+
+      // Allow any incorrectly scheduled request to start.
+      await new Promise<void>(resolve => setImmediate(resolve));
+
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(refillEvents('started')).toHaveLength(0);
+
+      mockIndex += 1;
+
+      (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+        response('candidate', 30),
+      );
+
+      requestRadioInfiniteRefill();
+
+      await waitForCompletedRefills(1);
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+      expect(refillEvents('started')).toEqual([
+        expect.objectContaining({
+          progressionStyle: style,
+          refillThreshold: threshold,
+          upcoming: threshold,
+        }),
+      ]);
+    },
+  );
+
+  test('honours all four effective User-defined policy values', async () => {
+    setRadioInfiniteProgressionStyle('user-defined');
+    setRadioInfiniteRefillPolicy('user-defined', customPolicy);
+
+    useQueueWithUpcoming(7);
+
+    await expect(refillRadioInfinite()).resolves.toBe(0);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    mockIndex += 1;
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(response('first', 1))
+      .mockResolvedValueOnce(response('second', 7));
+
+    await expect(refillRadioInfinite()).resolves.toBe(4);
+
+    expect(requestedCounts()).toEqual([7, 7]);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0][0])
+      .toHaveLength(4);
+
+    expect(refillEvents('started')).toEqual([
+      expect.objectContaining({
+        progressionStyle: 'user-defined',
+        ...customPolicy,
+        upcoming: 6,
+      }),
+    ]);
+  });
+
+  test('stops escalation at the overridden minimum', async () => {
+    setRadioInfiniteRefillPolicy('balanced', customPolicy);
+    useQueueWithUpcoming(0);
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('candidate', 2),
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(2);
+
+    expect(requestedCounts()).toEqual([7]);
+    expect(mockGetRandomSongs).not.toHaveBeenCalled();
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+  });
+
+  test('automatic requests honour a custom threshold', async () => {
+    setRadioInfiniteRefillPolicy('balanced', customPolicy);
+    useQueueWithUpcoming(7);
+
+    requestRadioInfiniteRefill();
+
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    mockIndex += 1;
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('candidate', 7),
+    );
+
+    requestRadioInfiniteRefill();
+
+    await waitForCompletedRefills(1);
+
+    expect(requestedCounts()).toEqual([7]);
+    expect(mockAppendRecommendations.mock.calls[0][0])
+      .toHaveLength(4);
+  });
+
+  test('direct refill supports a zero threshold', async () => {
+    setRadioInfiniteRefillPolicy('balanced', {
+      ...customPolicy,
+      refillThreshold: 0,
+    });
+
+    useQueueWithUpcoming(1);
+
+    await expect(refillRadioInfinite()).resolves.toBe(0);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    mockIndex += 1;
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('candidate', 7),
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(4);
+
+    expect(requestedCounts()).toEqual([7]);
+  });
+
+  test('automatic refill supports a zero threshold', async () => {
+    setRadioInfiniteRefillPolicy('balanced', {
+      ...customPolicy,
+      refillThreshold: 0,
+    });
+
+    useQueueWithUpcoming(1);
+
+    requestRadioInfiniteRefill();
+
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    mockIndex += 1;
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('candidate', 7),
+    );
+
+    requestRadioInfiniteRefill();
+
+    await waitForCompletedRefills(1);
+
+    expect(requestedCounts()).toEqual([7]);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+  });
+
+  test('retains a policy snapshot across fallback and adopts edits on the next refill', async () => {
+    setRadioInfiniteRefillPolicy('balanced', customPolicy);
+    useQueueWithUpcoming(6);
+
+    const updatedPolicy: RadioInfiniteRefillPolicy = {
+      target: 2,
+      minimum: 1,
+      requestSize: 5,
+      refillThreshold: 0,
+    };
+
+    const seedBefore = radioInfiniteSeedSession.getSnapshot();
+
+    (globalThis.fetch as jest.Mock)
+      .mockImplementationOnce(async () => {
+        setRadioInfiniteRefillPolicy('balanced', updatedPolicy);
+
+        expect(radioInfiniteSeedSession.getSnapshot())
+          .toEqual(seedBefore);
+
+        return response('first', 1);
+      })
+      .mockResolvedValueOnce(response('second', 7));
+
+    await expect(refillRadioInfinite()).resolves.toBe(4);
+
+    expect(requestedCounts()).toEqual([7, 7]);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+
+    expect(refillEvents('started')).toEqual([
+      expect.objectContaining(customPolicy),
+    ]);
+
+    // The new threshold is zero, so one upcoming track is too many.
+    mockIndex = mockQueue.length - 2;
+
+    await expect(refillRadioInfinite()).resolves.toBe(0);
+
+    expect(requestedCounts()).toEqual([7, 7]);
+
+    mockIndex += 1;
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('third', 5),
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(2);
+
+    expect(requestedCounts()).toEqual([7, 7, 5]);
+
+    expect(refillEvents('started')).toEqual([
+      expect.objectContaining(customPolicy),
+      expect.objectContaining(updatedPolicy),
+    ]);
+  });
+
+  test('uses factory defaults again after resetting an override', async () => {
+    setRadioInfiniteRefillPolicy('balanced', customPolicy);
+    useQueueWithUpcoming(6);
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('first', 7),
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(4);
+
+    resetRadioInfiniteRefillPolicy('balanced');
+
+    mockIndex = mockQueue.length - 5;
+
+    await expect(refillRadioInfinite()).resolves.toBe(0);
+
+    expect(requestedCounts()).toEqual([7]);
+
+    mockIndex += 1;
+
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
+      response('second', 20),
+    );
+
+    await expect(refillRadioInfinite()).resolves.toBe(10);
+
+    expect(requestedCounts()).toEqual([7, 20]);
+
+    expect(refillEvents('started')).toEqual([
+      expect.objectContaining(customPolicy),
+      expect.objectContaining({
+        target: 10,
+        minimum: 5,
+        requestSize: 20,
+        refillThreshold: 3,
+      }),
+    ]);
+  });
+
+  test('does not repeatedly refill simply because the queue remains below threshold', async () => {
+    setRadioInfiniteRefillPolicy('balanced', {
+      target: 1,
+      minimum: 1,
+      requestSize: 8,
+      refillThreshold: 15,
+    });
+
+    useQueueWithUpcoming(0);
+
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(response('first', 8))
+      .mockResolvedValueOnce(response('second', 8));
+
+    // Model the real append's queue update and seed accounting.
+    mockAppendRecommendations.mockImplementation(
+      async (tracks: Child[], generation: number) => {
+        mockQueue = [...mockQueue, ...tracks];
+
+        radioInfiniteSeedSession.completeRefill(
+          generation,
+          tracks.map(track => track.id),
+        );
+
+        // Simulate a refill request arriving during the append.
+        requestRadioInfiniteRefill();
+
+        return tracks;
+      },
+    );
+
+    const seedBefore = radioInfiniteSeedSession.getSnapshot();
+
+    requestRadioInfiniteRefill();
+
+    await waitForCompletedRefills(1);
+
+    // Give any incorrectly scheduled follow-up request time to start.
+    for (let i = 0; i < 5; i += 1) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+
+    expect(requestedCounts()).toEqual([8]);
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(refillEvents('finished')).toHaveLength(1);
+    expect(mockQueue.length - mockIndex - 1).toBe(1);
+
+    expect(radioInfiniteSeedSession.getSnapshot()).toEqual({
+      seed: {
+        primarySeedId: 'q2',
+        remainingRefills: 2,
+      },
+      generation: seedBefore.generation,
+    });
+
+    // A subsequent legitimate playback event may request another refill.
+    mockIndex += 1;
+
+    requestRadioInfiniteRefill();
+
+    await waitForCompletedRefills(2);
+
+    expect(requestedCounts()).toEqual([8, 8]);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(2);
 
     expect(radioInfiniteSeedSession.getSnapshot()).toEqual({

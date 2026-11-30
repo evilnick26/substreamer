@@ -17,7 +17,7 @@ import {
 import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
 import {
   getRadioInfiniteProgressionStyle,
-  RADIO_INFINITE_REFILL_POLICIES,
+  getRadioInfiniteRefillPolicy,
 } from './radioInfinitePolicy';
 import { logRadioInfinite } from './radioInfiniteLogger';
 import { getApi, getRandomSongs } from './subsonicService';
@@ -253,8 +253,15 @@ export async function refillRadioInfinite(): Promise<number> {
   const originalQueue = state.queue;
   const index = state.currentTrackIndex;
   if (!originalQueue.length || index == null || index < 0 || index >= originalQueue.length) return 0;
-  // Three UPCOMING songs, excluding the currently playing song.
-  if (originalQueue.length - index - 1 > 3) return 0;
+  // Capture one progression policy for the entire logical refill.
+  // Style and policy changes apply to the next refill.
+  const progressionStyle = getRadioInfiniteProgressionStyle();
+  const policy = getRadioInfiniteRefillPolicy(progressionStyle);
+
+  // UPCOMING songs, excluding the currently playing song.
+  if (
+    originalQueue.length - index - 1 > policy.refillThreshold
+  ) return 0;
   const { seed, generation: seedGeneration } =
     radioInfiniteSeedSession.getSnapshot();
 
@@ -297,11 +304,6 @@ export async function refillRadioInfinite(): Promise<number> {
     logRadioInfinite(`REFILL ${event} ${JSON.stringify({ refillId, ...details })}`);
   };
 
-  // Capture one progression policy for the entire logical refill.
-  // Style changes apply to the next refill, not the current one.
-  const progressionStyle = getRadioInfiniteProgressionStyle();
-  const policy = RADIO_INFINITE_REFILL_POLICIES[progressionStyle];
-
   let phase = 'authentication';
   let outcome = 'failed';
   let appendedCount = 0;
@@ -319,6 +321,7 @@ export async function refillRadioInfinite(): Promise<number> {
       target: policy.target,
       minimum: policy.minimum,
       requestSize: policy.requestSize,
+      refillThreshold: policy.refillThreshold,
     });
     const salt = Array.from(await ExpoCrypto.getRandomBytesAsync(16))
       .map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -550,7 +553,10 @@ export function requestRadioInfiniteRefill(): void {
   const state = playerStore.getState();
   const index = state.currentTrackIndex;
   if (index == null || index < 0 || index >= state.queue.length) return;
-  if (state.queue.length - index - 1 > 3) return;
+  const policy = getRadioInfiniteRefillPolicy(
+    getRadioInfiniteProgressionStyle(),
+  );
+  if (state.queue.length - index - 1 > policy.refillThreshold) return;
   void refillRadioInfinite().catch((error: unknown) => {
     console.warn('[RadioInfinite] Refill failed:', error instanceof Error ? error.message : String(error));
   });
