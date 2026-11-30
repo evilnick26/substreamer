@@ -15,7 +15,10 @@ import {
   radioInfiniteSeedSession,
 } from './radioInfiniteSeed';
 import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
-import { DEFAULT_RADIO_INFINITE_REFILL_POLICY } from './radioInfinitePolicy';
+import {
+  getRadioInfiniteProgressionStyle,
+  RADIO_INFINITE_REFILL_POLICIES,
+} from './radioInfinitePolicy';
 import { logRadioInfinite } from './radioInfiniteLogger';
 import { getApi, getRandomSongs } from './subsonicService';
 import { authStore } from '../store/authStore';
@@ -294,6 +297,11 @@ export async function refillRadioInfinite(): Promise<number> {
     logRadioInfinite(`REFILL ${event} ${JSON.stringify({ refillId, ...details })}`);
   };
 
+  // Capture one progression policy for the entire logical refill.
+  // Style changes apply to the next refill, not the current one.
+  const progressionStyle = getRadioInfiniteProgressionStyle();
+  const policy = RADIO_INFINITE_REFILL_POLICIES[progressionStyle];
+
   let phase = 'authentication';
   let outcome = 'failed';
   let appendedCount = 0;
@@ -307,6 +315,10 @@ export async function refillRadioInfinite(): Promise<number> {
       queueRevision,
       queueLength: originalQueue.length,
       upcoming: originalQueue.length - index - 1,
+      progressionStyle,
+      target: policy.target,
+      minimum: policy.minimum,
+      requestSize: policy.requestSize,
     });
     const salt = Array.from(await ExpoCrypto.getRandomBytesAsync(16))
       .map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -316,7 +328,6 @@ export async function refillRadioInfinite(): Promise<number> {
       { encoding: ExpoCrypto.CryptoEncoding.HEX },
     );
 
-    const policy = DEFAULT_RADIO_INFINITE_REFILL_POLICY;
     const queueIds = originalQueue.map((track) => track.id);
     const usedSeedIds = new Set<string>();
     let eligible: Child[] = [];

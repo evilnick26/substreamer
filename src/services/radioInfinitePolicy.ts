@@ -47,3 +47,21 @@ export const DEFAULT_RADIO_INFINITE_REFILL_POLICY =
   RADIO_INFINITE_REFILL_POLICIES[
     DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE
   ];
+
+/**
+ * Issue #88: in-memory progression selection.
+ * User-facing selection and persistence are deferred to #99.
+ */
+let activeProgressionStyle: RadioInfiniteProgressionStyle =
+  DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE;
+
+export function getRadioInfiniteProgressionStyle():
+  RadioInfiniteProgressionStyle {
+  return activeProgressionStyle;
+}
+
+export function setRadioInfiniteProgressionStyle(
+  style: RadioInfiniteProgressionStyle,
+): void {
+  activeProgressionStyle = style;
+}
