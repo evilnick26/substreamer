@@ -87,7 +87,8 @@ import { migrationGateStore } from '../store/migrationGateStore';
 import { connectivityStore } from '../store/connectivityStore';
 import { deferredMusicCacheInit, getMusicCacheStats, initMusicCache } from '../services/musicCacheService';
 import { checkStorageLimit } from '../services/storageService';
-import { initPlayer, removeNonDownloadedTracks, restorePersistedQueueAfterBoot } from '../services/playerService';
+import { initPlayer, removeNonDownloadedTracks } from '../services/playerService';
+import { useDeferredQueueRestore } from '../hooks/useDeferredQueueRestore';
 import { refreshHeadlessMediaSnapshot } from '../services/headlessMediaService';
 import { flushPersistedQueue } from '../services/queuePersistenceService';
 import { initNetInfoConfig } from '../services/netInfoConfig';
@@ -590,14 +591,7 @@ export default function RootLayout() {
   // hydration waits here, because during boot it freezes the splash mid-sweep. Running it
   // after the splash also puts the restore AFTER migrations, so the one-time queue-clear
   // migration takes effect instead of being restored over.
-  const queueRestoreStartedRef = useRef(false);
-  useEffect(() => {
-    if (!rehydrated || !isLoggedIn || startupBlocked || queueRestoreStartedRef.current) {
-      return;
-    }
-    queueRestoreStartedRef.current = true;
-    restorePersistedQueueAfterBoot();
-  }, [rehydrated, isLoggedIn, startupBlocked]);
+  useDeferredQueueRestore(rehydrated && isLoggedIn && !startupBlocked);
 
   useAndroidTabBack();
 

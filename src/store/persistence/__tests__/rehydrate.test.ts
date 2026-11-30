@@ -6,6 +6,7 @@
  * later, which is the window the gate exists to cover.
  */
 import { genreStore } from '../../genreStore';
+import { playbackSettingsStore } from '../../playbackSettingsStore';
 import { awaitKvHydration } from '../rehydrate';
 
 describe('awaitKvHydration', () => {
@@ -23,5 +24,17 @@ describe('awaitKvHydration', () => {
     await awaitKvHydration();
 
     expect(genreStore.persist.hasHydrated()).toBe(true);
+  });
+
+  it('waits for persisted playback settings before startup (#99)', async () => {
+    await awaitKvHydration();
+
+    void playbackSettingsStore.persist.rehydrate();
+
+    expect(playbackSettingsStore.persist.hasHydrated()).toBe(false);
+
+    await awaitKvHydration();
+
+    expect(playbackSettingsStore.persist.hasHydrated()).toBe(true);
   });
 });
