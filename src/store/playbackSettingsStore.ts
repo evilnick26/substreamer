@@ -8,6 +8,14 @@ import {
   DEFAULT_RADIO_MAX_DURATION,
   isValidRadioDurationPolicy,
 } from '../services/radioInfiniteDuration';
+import {
+  DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
+  RADIO_INFINITE_REFILL_POLICIES,
+  assertValidProgressionStyle,
+  createRadioInfiniteRefillPolicy,
+  type RadioInfiniteProgressionStyle,
+  type RadioInfiniteRefillPolicy,
+} from '../services/radioInfinitePolicyDefinitions';
 import { type StreamFormat, type MaxBitRate } from '../types/audio';
 
 export type { StreamFormat, MaxBitRate } from '../types/audio';
@@ -138,6 +146,67 @@ export type ReplayGainModeSetting = (typeof REPLAY_GAIN_MODES)[number];
  */
 export const LOOKAHEAD_MAX_CACHE_MB = 512;
 
+/** Only explicitly customised RI policies need to be persisted. */
+export type RadioInfinitePolicyOverrides = Readonly<
+  Partial<Record<RadioInfiniteProgressionStyle, RadioInfiniteRefillPolicy>>
+>;
+
+const EMPTY_RADIO_POLICY_OVERRIDES: RadioInfinitePolicyOverrides =
+  Object.freeze({});
+
+function hydrateRadioProgressionStyle(
+  value: unknown,
+): RadioInfiniteProgressionStyle {
+  if (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(
+      RADIO_INFINITE_REFILL_POLICIES,
+      value,
+    )
+  ) {
+    return value as RadioInfiniteProgressionStyle;
+  }
+  return DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE;
+}
+
+/** Recover valid overrides independently and restore immutable snapshots. */
+function hydrateRadioPolicyOverrides(
+  value: unknown,
+): RadioInfinitePolicyOverrides {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return EMPTY_RADIO_POLICY_OVERRIDES;
+  }
+
+  const persisted = value as Record<string, unknown>;
+  const overrides: Partial<
+    Record<RadioInfiniteProgressionStyle, RadioInfiniteRefillPolicy>
+  > = {};
+
+  for (const style of Object.keys(
+    RADIO_INFINITE_REFILL_POLICIES,
+  ) as RadioInfiniteProgressionStyle[]) {
+    if (!Object.prototype.hasOwnProperty.call(persisted, style)) {
+      continue;
+    }
+
+    const candidate = persisted[style];
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      continue;
+    }
+
+    try {
+      overrides[style] = createRadioInfiniteRefillPolicy(
+        candidate as RadioInfiniteRefillPolicy,
+      );
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      // Invalid persisted policies fall back to their own factory defaults.
+    }
+  }
+
+  return Object.freeze(overrides);
+}
+
 export interface PlaybackSettingsState {
   /** Maximum bitrate for streaming. null = no limit (server default). */
   maxBitRate: MaxBitRate;
@@ -153,6 +222,10 @@ export interface PlaybackSettingsState {
   radioMinDuration: number;
   /** Maximum RI recommendation duration in seconds; null = unrestricted. */
   radioMaxDuration: number | null;
+  /** Selected RI progression style, independent of activation. */
+  radioProgressionStyle: RadioInfiniteProgressionStyle;
+  /** Immutable, independently customised RI policies. */
+  radioPolicyOverrides: RadioInfinitePolicyOverrides;
   /** Transient epoch: invalidates asynchronous work across repeat-mode transitions. */
   repeatGeneration: number;
   /** Playback speed multiplier (1 = normal). */
@@ -203,6 +276,14 @@ export interface PlaybackSettingsState {
   setRadioMinDuration: (seconds: number) => void;
   setRadioMaxDuration: (seconds: number | null) => void;
   resetRadioDurationLimits: () => void;
+  setRadioProgressionStyle: (style: RadioInfiniteProgressionStyle) => void;
+  setRadioPolicyOverride: (
+    style: RadioInfiniteProgressionStyle,
+    policy: RadioInfiniteRefillPolicy,
+  ) => void;
+  resetRadioPolicyOverride: (style: RadioInfiniteProgressionStyle) => void;
+  resetAllRadioPolicyOverrides: () => void;
+  resetRadioInfiniteSettings: () => void;
   setPlaybackRate: (rate: PlaybackRate) => void;
   setPitchCorrection: (mode: PitchCorrection) => void;
   setDownloadMaxBitRate: (bitRate: MaxBitRate) => void;
@@ -251,6 +332,8 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
       radioOfflineFallback: 'all',
       radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
       radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
+      radioProgressionStyle: DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
+      radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
       repeatGeneration: 0,
       playbackRate: 1,
       pitchCorrection: 'none',
@@ -293,6 +376,38 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
         radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
         radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
       }),
+      setRadioProgressionStyle: (radioProgressionStyle) => {
+        assertValidProgressionStyle(radioProgressionStyle);
+        set({ radioProgressionStyle });
+      },
+      setRadioPolicyOverride: (style, policy) => {
+        assertValidProgressionStyle(style);
+        const replacement = createRadioInfiniteRefillPolicy(policy);
+        set((state) => ({
+          radioPolicyOverrides: Object.freeze({
+            ...state.radioPolicyOverrides,
+            [style]: replacement,
+          }),
+        }));
+      },
+      resetRadioPolicyOverride: (style) => {
+        assertValidProgressionStyle(style);
+        set((state) => {
+          const overrides = { ...state.radioPolicyOverrides };
+          delete overrides[style];
+          return { radioPolicyOverrides: Object.freeze(overrides) };
+        });
+      },
+      resetAllRadioPolicyOverrides: () => set({
+        radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
+      }),
+      resetRadioInfiniteSettings: () => set({
+        radioProgressionStyle: DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
+        radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
+        radioOfflineFallback: 'all',
+        radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
+        radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
+      }),
       setPlaybackRate: (playbackRate) => set({ playbackRate }),
       setPitchCorrection: (pitchCorrection) => set({ pitchCorrection }),
       setDownloadMaxBitRate: (downloadMaxBitRate) => set({ downloadMaxBitRate }),
@@ -327,6 +442,13 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
           merged.radioMinDuration = DEFAULT_RADIO_MIN_DURATION;
           merged.radioMaxDuration = DEFAULT_RADIO_MAX_DURATION;
         }
+        const saved = persisted as Partial<PlaybackSettingsState> | undefined;
+        merged.radioProgressionStyle = hydrateRadioProgressionStyle(
+          saved?.radioProgressionStyle,
+        );
+        merged.radioPolicyOverrides = hydrateRadioPolicyOverrides(
+          saved?.radioPolicyOverrides,
+        );
         return merged;
       },
       partialize: (state) => ({
@@ -337,6 +459,8 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
         radioOfflineFallback: state.radioOfflineFallback,
         radioMinDuration: state.radioMinDuration,
         radioMaxDuration: state.radioMaxDuration,
+        radioProgressionStyle: state.radioProgressionStyle,
+        radioPolicyOverrides: state.radioPolicyOverrides,
         playbackRate: state.playbackRate,
         pitchCorrection: state.pitchCorrection,
         downloadMaxBitRate: state.downloadMaxBitRate,

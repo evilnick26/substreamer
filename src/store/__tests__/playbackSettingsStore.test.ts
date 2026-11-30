@@ -12,6 +12,8 @@ beforeEach(() => {
     radioOfflineFallback: 'all',
     radioMinDuration: 90,
     radioMaxDuration: 480,
+    radioProgressionStyle: 'balanced',
+    radioPolicyOverrides: Object.freeze({}),
     playbackRate: 1,
     downloadMaxBitRate: 320,
     downloadFormat: 'mp3',
@@ -284,6 +286,192 @@ describe('playbackSettingsStore', () => {
 
       expect(limits()).toEqual([90, 480]);
       expect(playbackSettingsStore.getState().radioOfflineFallback).toBe('off');
+    });
+  });
+
+  describe('Radio Infinite progression persistence (#99)', () => {
+    const key = 'substreamer-playback-settings';
+
+    const customPolicy = {
+      target: 12,
+      minimum: 6,
+      requestSize: 24,
+      refillThreshold: 5,
+    };
+
+    const hydrate = async (state: Record<string, unknown>) => {
+      await kvStorageSync.setItem(key, JSON.stringify({
+        version: 1,
+        state,
+      }));
+      await playbackSettingsStore.persist.rehydrate();
+    };
+
+    it('defaults to Balanced with no overrides', () => {
+      const state = playbackSettingsStore.getInitialState();
+      expect(state.radioProgressionStyle).toBe('balanced');
+      expect(state.radioPolicyOverrides).toEqual({});
+      expect(Object.isFrozen(state.radioPolicyOverrides)).toBe(true);
+    });
+
+    it('persists selection and independent overrides', async () => {
+      const state = playbackSettingsStore.getState();
+      state.setRadioProgressionStyle('user-defined');
+      state.setRadioPolicyOverride('balanced', customPolicy);
+      state.setRadioPolicyOverride('user-defined', {
+        ...customPolicy,
+        target: 20,
+      });
+
+      const saved = await kvStorageSync.getItem(key);
+      expect(saved).not.toBeNull();
+      expect(JSON.parse(saved!).state).toMatchObject({
+        radioProgressionStyle: 'user-defined',
+        radioPolicyOverrides: {
+          balanced: customPolicy,
+          'user-defined': { ...customPolicy, target: 20 },
+        },
+      });
+
+      state.resetRadioInfiniteSettings();
+      await kvStorageSync.setItem(key, saved!);
+      await playbackSettingsStore.persist.rehydrate();
+
+      const restored = playbackSettingsStore.getState();
+      expect(restored.radioProgressionStyle).toBe('user-defined');
+      expect(restored.radioPolicyOverrides).toEqual({
+        balanced: customPolicy,
+        'user-defined': { ...customPolicy, target: 20 },
+      });
+      expect(Object.isFrozen(restored.radioPolicyOverrides)).toBe(true);
+      expect(Object.isFrozen(restored.radioPolicyOverrides.balanced)).toBe(true);
+    });
+
+    it('supplies defaults for older settings blobs', async () => {
+      playbackSettingsStore.getState().setRadioProgressionStyle('considered');
+      playbackSettingsStore.getState().setRadioPolicyOverride(
+        'balanced', customPolicy,
+      );
+
+      await hydrate({
+        repeatMode: 'radio',
+        radioMinDuration: 30,
+        radioMaxDuration: null,
+        radioOfflineFallback: 'off',
+      });
+
+      const state = playbackSettingsStore.getState();
+      expect(state.radioProgressionStyle).toBe('balanced');
+      expect(state.radioPolicyOverrides).toEqual({});
+      expect(state.repeatMode).toBe('radio');
+      expect(state.radioMinDuration).toBe(30);
+      expect(state.radioMaxDuration).toBeNull();
+      expect(state.radioOfflineFallback).toBe('off');
+    });
+
+    it.each(['unknown', '', '__proto__', 'constructor', null, 42])(
+      'repairs an invalid persisted style %s',
+      async (style) => {
+        await hydrate({
+          radioProgressionStyle: style,
+          radioPolicyOverrides: { balanced: customPolicy },
+        });
+
+        const state = playbackSettingsStore.getState();
+        expect(state.radioProgressionStyle).toBe('balanced');
+        expect(state.radioPolicyOverrides.balanced).toEqual(customPolicy);
+      },
+    );
+
+    it.each([null, [], 42, 'invalid'])(
+      'repairs an invalid persisted override collection %j',
+      async (overrides) => {
+        await hydrate({
+          radioProgressionStyle: 'considered',
+          radioPolicyOverrides: overrides,
+        });
+
+        const state = playbackSettingsStore.getState();
+        expect(state.radioProgressionStyle).toBe('considered');
+        expect(state.radioPolicyOverrides).toEqual({});
+      },
+    );
+
+    it('recovers valid overrides independently of malformed entries', async () => {
+      await hydrate({
+        radioProgressionStyle: 'adventurous',
+        radioPolicyOverrides: {
+          balanced: customPolicy,
+          spontaneous: null,
+          adventurous: { ...customPolicy, minimum: 30 },
+          considered: { ...customPolicy, requestSize: '24' },
+          'user-defined': { target: 12 },
+          unknown: customPolicy,
+          constructor: customPolicy,
+          ['__proto__']: customPolicy,
+        },
+      });
+
+      const state = playbackSettingsStore.getState();
+      expect(state.radioProgressionStyle).toBe('adventurous');
+      expect(state.radioPolicyOverrides).toEqual({
+        balanced: customPolicy,
+      });
+    });
+
+    it('preserves repeat mode and generation when editing progression', () => {
+      playbackSettingsStore.getState().setRepeatMode('radio');
+      const generation = playbackSettingsStore.getState().repeatGeneration;
+
+      playbackSettingsStore.getState().setRadioProgressionStyle('considered');
+      playbackSettingsStore.getState().setRadioPolicyOverride(
+        'considered', customPolicy,
+      );
+      playbackSettingsStore.getState().resetRadioPolicyOverride('considered');
+      playbackSettingsStore.getState().resetAllRadioPolicyOverrides();
+
+      const state = playbackSettingsStore.getState();
+      expect(state.repeatMode).toBe('radio');
+      expect(state.repeatGeneration).toBe(generation);
+      expect(state.radioProgressionStyle).toBe('considered');
+    });
+
+    it('resets all RI preferences without changing repeat or unrelated settings', () => {
+      const state = playbackSettingsStore.getState();
+      state.setRepeatMode('radio');
+      state.setRadioProgressionStyle('user-defined');
+      state.setRadioPolicyOverride('user-defined', customPolicy);
+      state.setRadioOfflineFallback('off');
+      state.setRadioMinDuration(30);
+      state.setRadioMaxDuration(null);
+      state.setPlaybackRate(1.5);
+
+      const generation = playbackSettingsStore.getState().repeatGeneration;
+      state.resetRadioInfiniteSettings();
+
+      expect(playbackSettingsStore.getState()).toMatchObject({
+        radioProgressionStyle: 'balanced',
+        radioPolicyOverrides: {},
+        radioOfflineFallback: 'all',
+        radioMinDuration: 90,
+        radioMaxDuration: 480,
+        repeatMode: 'radio',
+        repeatGeneration: generation,
+        playbackRate: 1.5,
+      });
+    });
+
+    it('does not mutate the initial override collection', () => {
+      const initial = playbackSettingsStore.getInitialState();
+      playbackSettingsStore.getState().setRadioPolicyOverride(
+        'balanced', customPolicy,
+      );
+
+      expect(initial.radioPolicyOverrides).toEqual({});
+      expect(Object.isFrozen(initial.radioPolicyOverrides)).toBe(true);
+
+      playbackSettingsStore.setState(initial, true);
+      expect(playbackSettingsStore.getState().radioPolicyOverrides).toEqual({});
     });
   });
 

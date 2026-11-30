@@ -39,16 +39,30 @@ jest.mock('../subsonicService', () => ({
 }));
 jest.mock('../../store/authStore', () => ({ authStore: { getState: () => mockAuth } }));
 jest.mock('../../store/offlineModeStore', () => ({ offlineModeStore: { getState: () => ({ offlineMode: mockOffline }) } }));
-jest.mock('../../store/playbackSettingsStore', () => ({
-  playbackSettingsStore: {
-    getState: () => ({
-      repeatMode: mockMode,
-      repeatGeneration: mockGeneration,
-      radioMinDuration: mockMinDuration,
-      radioMaxDuration: mockMaxDuration,
-    }),
-  },
-}));
+// Use the real progression state and actions, with controlled playback
+// context for the refill orchestration tests (#99).
+jest.mock('../../store/persistence/kvStorage', () =>
+  require('../../store/persistence/__mocks__/kvStorage'),
+);
+jest.mock('../../store/playbackSettingsStore', () => {
+  const actual = jest.requireActual<
+    typeof import('../../store/playbackSettingsStore')
+  >('../../store/playbackSettingsStore');
+
+  return {
+    ...actual,
+    playbackSettingsStore: {
+      ...actual.playbackSettingsStore,
+      getState: () => ({
+        ...actual.playbackSettingsStore.getState(),
+        repeatMode: mockMode,
+        repeatGeneration: mockGeneration,
+        radioMinDuration: mockMinDuration,
+        radioMaxDuration: mockMaxDuration,
+      }),
+    },
+  };
+});
 jest.mock('../../store/playerStore', () => ({
   playerStore: { getState: () => ({ queue: mockQueue, currentTrackIndex: mockIndex }) },
 }));
