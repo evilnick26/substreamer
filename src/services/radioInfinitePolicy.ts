@@ -1,68 +1,24 @@
-/** Issue #88: Radio Infinite refill progression policies. */
+/** Issues #88/#99: Radio Infinite progression policy interface. */
 
-export type RadioInfiniteProgressionStyle =
-  | 'spontaneous'
-  | 'adventurous'
-  | 'balanced'
-  | 'considered'
-  | 'user-defined';
+import {
+  DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
+  RADIO_INFINITE_REFILL_POLICIES,
+  assertValidProgressionStyle,
+  createRadioInfiniteRefillPolicy,
+  type RadioInfiniteProgressionStyle,
+  type RadioInfiniteRefillPolicy,
+} from './radioInfinitePolicyDefinitions';
 
-export interface RadioInfiniteRefillPolicy {
-  readonly target: number;
-  readonly minimum: number;
-  readonly requestSize: number;
-  readonly refillThreshold: number;
-}
+export {
+  DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
+  DEFAULT_RADIO_INFINITE_REFILL_POLICY,
+  RADIO_INFINITE_REFILL_POLICIES,
+} from './radioInfinitePolicyDefinitions';
 
-/**
- * Immutable factory defaults.
- * User-defined starts with Balanced's factory values but is independent.
- */
-export const RADIO_INFINITE_REFILL_POLICIES: Readonly<
-  Record<
-    RadioInfiniteProgressionStyle,
-    Readonly<RadioInfiniteRefillPolicy>
-  >
-> = Object.freeze({
-  spontaneous: Object.freeze({
-    target: 3,
-    minimum: 3,
-    requestSize: 8,
-    refillThreshold: 1,
-  }),
-  adventurous: Object.freeze({
-    target: 5,
-    minimum: 3,
-    requestSize: 10,
-    refillThreshold: 2,
-  }),
-  balanced: Object.freeze({
-    target: 10,
-    minimum: 5,
-    requestSize: 20,
-    refillThreshold: 3,
-  }),
-  considered: Object.freeze({
-    target: 15,
-    minimum: 10,
-    requestSize: 30,
-    refillThreshold: 4,
-  }),
-  'user-defined': Object.freeze({
-    target: 10,
-    minimum: 5,
-    requestSize: 20,
-    refillThreshold: 3,
-  }),
-});
-
-export const DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE:
-  RadioInfiniteProgressionStyle = 'balanced';
-
-export const DEFAULT_RADIO_INFINITE_REFILL_POLICY =
-  RADIO_INFINITE_REFILL_POLICIES[
-    DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE
-  ];
+export type {
+  RadioInfiniteProgressionStyle,
+  RadioInfiniteRefillPolicy,
+} from './radioInfinitePolicyDefinitions';
 
 /**
  * Issue #88: in-memory progression selection and policy overrides.
@@ -75,36 +31,6 @@ const policyOverrides = new Map<
   RadioInfiniteProgressionStyle,
   RadioInfiniteRefillPolicy
 >();
-
-function assertValidProgressionStyle(
-  style: RadioInfiniteProgressionStyle,
-): void {
-  if (
-    !Object.prototype.hasOwnProperty.call(
-      RADIO_INFINITE_REFILL_POLICIES,
-      style,
-    )
-  ) {
-    throw new RangeError('Unknown Radio Infinite progression style.');
-  }
-}
-
-function assertIntegerInRange(
-  name: string,
-  value: number,
-  minimum: number,
-  maximum: number,
-): void {
-  if (
-    !Number.isInteger(value) ||
-    value < minimum ||
-    value > maximum
-  ) {
-    throw new RangeError(
-      `${name} must be an integer between ${minimum} and ${maximum}.`,
-    );
-  }
-}
 
 export function getRadioInfiniteProgressionStyle():
   RadioInfiniteProgressionStyle {
@@ -143,34 +69,10 @@ export function setRadioInfiniteRefillPolicy(
 ): void {
   assertValidProgressionStyle(style);
 
-  const replacement = {
-    target: policy.target,
-    minimum: policy.minimum,
-    requestSize: policy.requestSize,
-    refillThreshold: policy.refillThreshold,
-  };
-
-  assertIntegerInRange('Refill target', replacement.target, 1, 30);
-  assertIntegerInRange(
-    'Minimum acceptable',
-    replacement.minimum,
-    1,
-    replacement.target,
+  policyOverrides.set(
+    style,
+    createRadioInfiniteRefillPolicy(policy),
   );
-  assertIntegerInRange(
-    'AMA request size',
-    replacement.requestSize,
-    1,
-    30,
-  );
-  assertIntegerInRange(
-    'Refill threshold',
-    replacement.refillThreshold,
-    0,
-    15,
-  );
-
-  policyOverrides.set(style, Object.freeze(replacement));
 }
 
 export function resetRadioInfiniteRefillPolicy(
