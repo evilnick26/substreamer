@@ -274,6 +274,8 @@
   "radioInfiniteNoMinimum": "No minimum",
   "radioInfiniteNoMaximum": "No maximum",
   "radioInfiniteResetDurations": "Reset duration limits",
+  "radioInfiniteResetAllSettings": "Reset all Radio Infinite settings",
+  "radioInfiniteResetAllMessage": "This will reset all progression styles, the selected style, duration limits and offline fallback to their defaults. Current playback will not be interrupted.",
   "replayGainModeLabel": "Mode",
   "replayGainModeOff": "Off",
   "replayGainModeTrack": "Track",

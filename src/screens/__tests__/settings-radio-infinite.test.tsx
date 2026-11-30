@@ -486,3 +486,161 @@ describe('Radio Infinite progression configuration (#99)', () => {
     ).toBeNull();
   });
 });
+
+describe('Global Radio Infinite settings reset (#99)', () => {
+  const resetLabel = 'Reset all Radio Infinite settings';
+
+  beforeEach(async () => {
+    await playbackSettingsStore.persist.rehydrate();
+    playbackSettingsStore.setState(
+      playbackSettingsStore.getInitialState(),
+      true,
+    );
+    jest.clearAllMocks();
+  });
+
+  it('hides the global reset when RI preferences are at defaults', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    expect(screen.queryByText(resetLabel)).toBeNull();
+  });
+
+  it('does not treat active Radio Infinite as a changed preference', () => {
+    playbackSettingsStore.setState({ repeatMode: 'radio' });
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    expect(screen.queryByText(resetLabel)).toBeNull();
+  });
+
+  it.each([
+    ['selected style', { radioProgressionStyle: 'considered' }],
+    ['offline fallback', { radioOfflineFallback: 'off' }],
+    ['minimum duration', { radioMinDuration: 120 }],
+    ['maximum duration', { radioMaxDuration: 600 }],
+  ] as const)(
+    'offers the global reset for a changed %s',
+    (_label, changes) => {
+      playbackSettingsStore.setState(changes);
+
+      render(<SettingsRadioInfiniteScreen />);
+
+      expect(screen.getByRole('button', {
+        name: resetLabel,
+      })).toBeTruthy();
+    },
+  );
+
+  it('detects overrides belonging to an unselected style', () => {
+    playbackSettingsStore.getState().setRadioPolicyOverride(
+      'considered',
+      {
+        target: 16,
+        minimum: 10,
+        requestSize: 30,
+        refillThreshold: 4,
+      },
+    );
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    expect(screen.getByText('Balanced')).toBeTruthy();
+
+    expect(screen.getByRole('button', {
+      name: resetLabel,
+    })).toBeTruthy();
+  });
+
+  it('does not reset preferences before confirmation', () => {
+    playbackSettingsStore.setState({
+      radioProgressionStyle: 'considered',
+      radioOfflineFallback: 'off',
+      radioMinDuration: 120,
+      radioMaxDuration: 600,
+    });
+
+    const previous = playbackSettingsStore.getState();
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    fireEvent.press(screen.getByRole('button', {
+      name: resetLabel,
+    }));
+
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    expect(playbackSettingsStore.getState()).toBe(previous);
+    expect(screen.getByText('Considered')).toBeTruthy();
+  });
+
+  it.each(['off', 'radio'] as const)(
+    'resets all RI preferences while preserving repeat mode %s',
+    (repeatMode) => {
+      const settings = playbackSettingsStore.getState();
+
+      settings.setRadioPolicyOverride('balanced', {
+        target: 12,
+        minimum: 6,
+        requestSize: 24,
+        refillThreshold: 5,
+      });
+
+      settings.setRadioPolicyOverride('user-defined', {
+        target: 8,
+        minimum: 4,
+        requestSize: 16,
+        refillThreshold: 2,
+      });
+
+      playbackSettingsStore.setState({
+        repeatMode,
+        radioProgressionStyle: 'user-defined',
+        radioOfflineFallback: 'off',
+        radioMinDuration: 120,
+        radioMaxDuration: 600,
+        maxBitRate: 128,
+        showSkipIntervalButtons: true,
+        showSleepTimerButton: true,
+      });
+
+      render(<SettingsRadioInfiniteScreen />);
+
+      fireEvent.press(screen.getByRole('button', {
+        name: resetLabel,
+      }));
+
+      expect(mockConfirm).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        mockConfirm.mock.calls[0][0].onConfirm();
+      });
+
+      expect(playbackSettingsStore.getState()).toMatchObject({
+        repeatMode,
+        radioProgressionStyle: 'balanced',
+        radioOfflineFallback: 'all',
+        radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
+        radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
+        maxBitRate: 128,
+        showSkipIntervalButtons: true,
+        showSleepTimerButton: true,
+      });
+
+      expect(
+        playbackSettingsStore.getState().radioPolicyOverrides,
+      ).toEqual({});
+
+      expect(screen.getByText('Balanced')).toBeTruthy();
+      expect(screen.getByText('Repeat All')).toBeTruthy();
+      expect(screen.getByText('1:30')).toBeTruthy();
+      expect(screen.getByText('8:00')).toBeTruthy();
+
+      expect(screen.queryByText(resetLabel)).toBeNull();
+      expect(
+        screen.queryByText('Reset Balanced to defaults'),
+      ).toBeNull();
+      expect(
+        screen.queryByText('Reset duration limits'),
+      ).toBeNull();
+    },
+  );
+});
