@@ -46,6 +46,7 @@ import {
 } from './radioInfiniteDispatcher';
 import { radioInfiniteSeedSession } from './radioInfiniteSeed';
 import { logRadioInfinite } from './radioInfiniteLogger';
+import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
 import { syncProxyUpstreams } from './sslTrustService';
 import { getLocalTrackUri, waitForTrackMapsReady } from './musicCacheService';
 import {
@@ -1140,18 +1141,72 @@ export async function appendRadioInfiniteRecommendations(
   await waitForTrackMapsReady();
   await ensureCoverArtAuth();
 
-  const { rnTracks, filteredQueue: playable } = await buildPlayableQueue(tracks);
+  const {
+    rnTracks: preparedNativeTracks,
+    filteredQueue: preparedTracks,
+  } = await buildPlayableQueue(tracks);
 
   log('playability', {
     requestedIds: tracks.map((track) => track.id),
-    playableIds: playable.map((track) => track.id),
+    playableIds: preparedTracks.map((track) => track.id),
   });
 
-  if (rnTracks.length === 0) return [];
+  if (preparedNativeTracks.length === 0) return [];
 
   const appended = await runRadioAppend(async () => {
     if (currentChildQueue.length === 0 || !isContextCurrent()) {
       log('skipped', { reason: 'final-guard' });
+      return [];
+    }
+
+    // Preparation is asynchronous and may remove unplayable tracks.
+    // Revalidate against the latest duration preferences and actual
+    // queue tail before committing anything to native playback.
+    const { radioMinDuration, radioMaxDuration } =
+      playbackSettingsStore.getState();
+
+    const playable = filterRadioInfiniteRecommendations(
+      currentChildQueue,
+      preparedTracks,
+      {
+        minDuration: radioMinDuration,
+        maxDuration: radioMaxDuration,
+      },
+      (candidate, reason) => {
+        log('candidate-rejected', {
+          id: candidate.id,
+          artist: candidate.artist,
+          title: candidate.title,
+          duration: candidate.duration,
+          reason,
+        });
+      },
+      preparedTracks.length,
+    );
+
+    // The filter returns accepted Child objects in their original
+    // order. Match each accepted occurrence to its native track.
+    let acceptedIndex = 0;
+    const rnTracks = preparedNativeTracks.filter((_, index) => {
+      if (preparedTracks[index] !== playable[acceptedIndex]) {
+        return false;
+      }
+
+      acceptedIndex += 1;
+      return true;
+    });
+
+    log('final-filtered', {
+      preparedCount: preparedTracks.length,
+      acceptedCount: playable.length,
+      rejectedCount: preparedTracks.length - playable.length,
+      acceptedIds: playable.map((track) => track.id),
+      minDuration: radioMinDuration,
+      maxDuration: radioMaxDuration,
+    });
+
+    if (playable.length === 0) {
+      log('skipped', { reason: 'all-final-filtered' });
       return [];
     }
 

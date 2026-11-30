@@ -190,6 +190,15 @@ const makeChild = (id: string, overrides?: Partial<Child>): Child => ({
   ...overrides,
 } as Child);
 
+const makeRadioChild = (
+  id: string,
+  overrides?: Partial<Child>,
+): Child => makeChild(id, {
+  artist: `Artist ${id}`,
+  album: `Album ${id}`,
+  ...overrides,
+});
+
 const defaultPlayerState = () => ({
   currentTrack: null,
   currentTrackIndex: null,
@@ -242,6 +251,8 @@ beforeEach(async () => {
   playbackSettingsStore.setState({
     repeatMode: 'off',
     radioOfflineFallback: 'all',
+    radioMinDuration: 90,
+    radioMaxDuration: 480,
     playbackRate: 1,
     maxBitRate: null,
     streamFormat: 'raw',
@@ -1706,7 +1717,7 @@ describe('Radio Infinite guarded append', () => {
   beforeEach(async () => {
     playbackSettingsStore.getState().setRepeatMode('radio');
 
-    const queue = [makeChild('primary'), makeChild('tail')];
+    const queue = [makeRadioChild('primary'), makeRadioChild('tail')];
     await playTrack(queue[0], queue);
 
     radioInfiniteSeedSession.restore({
@@ -1739,8 +1750,407 @@ describe('Radio Infinite guarded append', () => {
     );
   }
 
+  function changeDurationDuringPreparation(
+    minDuration: number,
+    maxDuration: number | null,
+  ): void {
+    const { resolveDisplayImages } = require('../imageCacheService');
+
+    resolveDisplayImages.mockImplementationOnce(
+      async (subjects: unknown[]) => {
+        playbackSettingsStore.setState({
+          radioMinDuration: minDuration,
+          radioMaxDuration: maxDuration,
+        });
+
+        return subjects.map(() => ({
+          coverArtId: undefined,
+          uri: null,
+          isRemote: false,
+        }));
+      },
+    );
+  }
+
+  function nativeAppendedIds(): string[] {
+    expect(mockTP.addToQueue).toHaveBeenCalledTimes(1);
+
+    return mockTP.addToQueue.mock.calls[0][0].map(
+      (track: { id: string }) => track.id,
+    );
+  }
+
+  it('applies tightened duration limits during playable queue preparation', async () => {
+    const short = makeRadioChild('short', { duration: 100 });
+    const first = makeRadioChild('first', { duration: 120 });
+    const long = makeRadioChild('long', { duration: 420 });
+    const last = makeRadioChild('last', { duration: 300 });
+
+    changeDurationDuringPreparation(120, 300);
+
+    await expect(
+      append([short, first, long, last]),
+    ).resolves.toEqual([first, last]);
+
+    expect(nativeAppendedIds()).toEqual(['first', 'last']);
+
+    expect(mockSetQueue).toHaveBeenLastCalledWith([
+      makeRadioChild('primary'),
+      makeRadioChild('tail'),
+      first,
+      last,
+    ]);
+
+    expect(mockPersistQueue).toHaveBeenLastCalledWith(
+      [
+        makeRadioChild('primary'),
+        makeRadioChild('tail'),
+        first,
+        last,
+      ],
+      expect.any(Number),
+    );
+
+    expect(mockAddQueueFormat).toHaveBeenCalledTimes(2);
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'short',
+        reason: 'duration',
+        duration: 100,
+      }),
+      expect.objectContaining({
+        id: 'long',
+        reason: 'duration',
+        duration: 420,
+      }),
+    ]);
+
+    expect(radioAppendDiagnosticEvents('final-filtered')).toEqual([
+      expect.objectContaining({
+        preparedCount: 4,
+        acceptedCount: 2,
+        rejectedCount: 2,
+        acceptedIds: ['first', 'last'],
+        minDuration: 120,
+        maxDuration: 300,
+      }),
+    ]);
+  });
+
+  it('leaves the queue and seed unchanged when final filtering rejects everything', async () => {
+    const previous = radioInfiniteSeedSession.getSnapshot();
+
+    changeDurationDuringPreparation(240, 300);
+
+    await expect(append([
+      makeRadioChild('short', { duration: 180 }),
+      makeRadioChild('long', { duration: 420 }),
+    ])).resolves.toEqual([]);
+
+    expect(mockTP.addToQueue).not.toHaveBeenCalled();
+    expect(mockSetQueue).not.toHaveBeenCalled();
+    expect(mockAddQueueFormat).not.toHaveBeenCalled();
+    expect(mockPersistQueue).not.toHaveBeenCalled();
+    expect(persistRadioSeed).not.toHaveBeenCalled();
+
+    expect(radioInfiniteSeedSession.getSnapshot()).toEqual(previous);
+    expect(dispatcher.canRefillRadioInfinite()).toBe(true);
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([]);
+    expect(radioAppendDiagnosticEvents('skipped')).toEqual([
+      expect.objectContaining({
+        reason: 'all-final-filtered',
+      }),
+    ]);
+  });
+
+  it('preserves eligible recommendations when duration limits are relaxed', async () => {
+    playbackSettingsStore.setState({
+      radioMinDuration: 120,
+      radioMaxDuration: 300,
+    });
+
+    const tracks = [
+      makeRadioChild('first', { duration: 120 }),
+      makeRadioChild('last', { duration: 300 }),
+    ];
+
+    changeDurationDuringPreparation(0, null);
+
+    await expect(append(tracks)).resolves.toEqual(tracks);
+
+    expect(nativeAppendedIds()).toEqual(['first', 'last']);
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([]);
+
+    expect(radioAppendDiagnosticEvents('final-filtered')).toEqual([
+      expect.objectContaining({
+        acceptedCount: 2,
+        rejectedCount: 0,
+        minDuration: 0,
+        maxDuration: null,
+      }),
+    ]);
+  });
+
+  it('does not replace the primary when Stage 4 tracks fail final duration filtering', async () => {
+    const earlier = makeRadioChild('earlier', { duration: 180 });
+    const stage4 = makeRadioChild('stage4', { duration: 420 });
+
+    changeDurationDuringPreparation(90, 300);
+
+    await expect(append([earlier, stage4], {
+      primarySeedId: 'tail',
+      recommendationIds: ['stage4'],
+    })).resolves.toEqual([earlier]);
+
+    expect(nativeAppendedIds()).toEqual(['earlier']);
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        count: 1,
+        accounted: true,
+        rotated: false,
+        primaryReplaced: false,
+      }),
+    ]);
+  });
+
+  it('preserves Stage 4 replacement when an eligible Stage 4 track survives', async () => {
+    const earlier = makeRadioChild('earlier');
+    const rejected = makeRadioChild('stage4-long', { duration: 420 });
+    const surviving = makeRadioChild('stage4-short');
+
+    changeDurationDuringPreparation(90, 300);
+
+    await expect(append([earlier, rejected, surviving], {
+      primarySeedId: 'tail',
+      recommendationIds: ['stage4-long', 'stage4-short'],
+    })).resolves.toEqual([earlier, surviving]);
+
+    expect(nativeAppendedIds()).toEqual(['earlier', 'stage4-short']);
+
+    const { seed } = radioInfiniteSeedSession.getSnapshot();
+
+    expect(seed.primarySeedId).toBe('tail');
+    expect(seed.remainingRefills).toBeGreaterThanOrEqual(3);
+    expect(seed.remainingRefills).toBeLessThanOrEqual(5);
+
+    expect(persistRadioSeed).toHaveBeenLastCalledWith(seed);
+
+    expect(radioAppendDiagnosticEvents('completed')).toEqual([
+      expect.objectContaining({
+        count: 2,
+        accounted: true,
+        rotated: false,
+        primaryReplaced: true,
+      }),
+    ]);
+  });
+
+  it('rechecks artist adjacency after a duration rejection', async () => {
+    const first = makeRadioChild('first', { artist: 'Shared Artist' });
+    const separator = makeRadioChild('separator', { duration: 420 });
+    const adjacent = makeRadioChild('adjacent', { artist: 'Shared Artist' });
+    const last = makeRadioChild('last');
+
+    changeDurationDuringPreparation(90, 300);
+
+    await expect(
+      append([first, separator, adjacent, last]),
+    ).resolves.toEqual([first, last]);
+
+    expect(nativeAppendedIds()).toEqual(['first', 'last']);
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'separator',
+        reason: 'duration',
+      }),
+      expect.objectContaining({
+        id: 'adjacent',
+        reason: 'adjacency',
+      }),
+    ]);
+  });
+
+  it('rechecks artist adjacency after an unplayable track is removed', async () => {
+    const first = makeRadioChild('first', { artist: 'Shared Artist' });
+    const separator = makeRadioChild('separator');
+    const adjacent = makeRadioChild('adjacent', { artist: 'Shared Artist' });
+    const last = makeRadioChild('last');
+
+    (getStreamUrl as jest.Mock).mockImplementation(
+      (id: string) =>
+        id === 'separator' ? null : 'https://example.com/stream.mp3',
+    );
+
+    await expect(
+      append([first, separator, adjacent, last]),
+    ).resolves.toEqual([first, last]);
+
+    expect(nativeAppendedIds()).toEqual(['first', 'last']);
+
+    expect(radioAppendDiagnosticEvents('playability')).toEqual([
+      expect.objectContaining({
+        playableIds: ['first', 'adjacent', 'last'],
+      }),
+    ]);
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'adjacent',
+        reason: 'adjacency',
+      }),
+    ]);
+  });
+
+  it('rechecks album adjacency after an unplayable track is removed', async () => {
+    const first = makeRadioChild('first', {
+      album: 'Shared Album',
+      displayAlbumArtist: 'Various Artists',
+    });
+
+    const separator = makeRadioChild('separator');
+
+    const adjacent = makeRadioChild('adjacent', {
+      album: 'Shared Album',
+      displayAlbumArtist: 'Various Artists',
+    });
+
+    const last = makeRadioChild('last');
+
+    (getStreamUrl as jest.Mock).mockImplementation(
+      (id: string) =>
+        id === 'separator' ? null : 'https://example.com/stream.mp3',
+    );
+
+    await expect(
+      append([first, separator, adjacent, last]),
+    ).resolves.toEqual([first, last]);
+
+    expect(nativeAppendedIds()).toEqual(['first', 'last']);
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'adjacent',
+        reason: 'adjacency',
+      }),
+    ]);
+  });
+
+  it('rechecks adjacency against the actual queue tail', async () => {
+    const separator = makeRadioChild('separator');
+    const adjacent = makeRadioChild('adjacent', {
+      artist: 'Artist tail',
+    });
+    const last = makeRadioChild('last');
+
+    (getStreamUrl as jest.Mock).mockImplementation(
+      (id: string) =>
+        id === 'separator' ? null : 'https://example.com/stream.mp3',
+    );
+
+    await expect(
+      append([separator, adjacent, last]),
+    ).resolves.toEqual([last]);
+
+    expect(nativeAppendedIds()).toEqual(['last']);
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'adjacent',
+        reason: 'adjacency',
+      }),
+    ]);
+  });
+
+  it('rejects duplicate IDs and equivalent songs at the final boundary', async () => {
+    const duplicateId = makeRadioChild('primary');
+
+    const duplicateSong = makeRadioChild('different-id', {
+      artist: 'Artist primary',
+      title: 'Song primary',
+    });
+
+    const accepted = makeRadioChild('accepted');
+
+    await expect(
+      append([duplicateId, duplicateSong, accepted]),
+    ).resolves.toEqual([accepted]);
+
+    expect(nativeAppendedIds()).toEqual(['accepted']);
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'primary',
+        reason: 'duplicate-id',
+      }),
+      expect.objectContaining({
+        id: 'different-id',
+        reason: 'duplicate-song',
+      }),
+    ]);
+  });
+
+  it('appends repeated Child object references only once', async () => {
+    const repeated = makeRadioChild('repeated');
+    const last = makeRadioChild('last');
+
+    await expect(
+      append([repeated, repeated, last]),
+    ).resolves.toEqual([repeated, last]);
+
+    expect(nativeAppendedIds()).toEqual(['repeated', 'last']);
+
+    expect(mockAddQueueFormat).toHaveBeenCalledTimes(2);
+
+    expect(radioAppendDiagnosticEvents('candidate-rejected')).toEqual([
+      expect.objectContaining({
+        id: 'repeated',
+        reason: 'duplicate-id',
+      }),
+    ]);
+  });
+
+  it('does not truncate prepared batches to the default Balanced target', async () => {
+    const tracks = Array.from(
+      { length: 30 },
+      (_, index) => makeRadioChild(`recommendation-${index}`),
+    );
+
+    await expect(append(tracks)).resolves.toEqual(tracks);
+
+    expect(nativeAppendedIds()).toEqual(
+      tracks.map((track) => track.id),
+    );
+
+    expect(radioAppendDiagnosticEvents('final-filtered')).toEqual([
+      expect.objectContaining({
+        preparedCount: 30,
+        acceptedCount: 30,
+        rejectedCount: 0,
+      }),
+    ]);
+
+    expect(radioInfiniteSeedSession.getSnapshot().seed).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+  });
+
   it('counts a successful batch as exactly one refill', async () => {
-    const tracks = [makeChild('a'), makeChild('b'), makeChild('c')];
+    const tracks = [makeRadioChild('a'), makeRadioChild('b'), makeRadioChild('c')];
 
     await expect(append(tracks)).resolves.toEqual(tracks);
 
@@ -1793,11 +2203,11 @@ describe('Radio Infinite guarded append', () => {
         id === 'unplayable' ? null : 'https://example.com/stream.mp3',
     );
 
-    const playable = makeChild('playable');
+    const playable = makeRadioChild('playable');
 
     await expect(
-      append([makeChild('unplayable'), playable, makeChild('later')]),
-    ).resolves.toEqual([playable, makeChild('later')]);
+      append([makeRadioChild('unplayable'), playable, makeRadioChild('later')]),
+    ).resolves.toEqual([playable, makeRadioChild('later')]);
 
     const { seed } = radioInfiniteSeedSession.getSnapshot();
 
@@ -1828,7 +2238,7 @@ describe('Radio Infinite guarded append', () => {
   });
 
   it('persists a successful Stage 4 primary replacement', async () => {
-    const tracks = [makeChild('earlier'), makeChild('stage4')];
+    const tracks = [makeRadioChild('earlier'), makeRadioChild('stage4')];
 
     await expect(append(tracks, {
       primarySeedId: 'tail',
@@ -1862,10 +2272,10 @@ describe('Radio Infinite guarded append', () => {
         id === 'stage4' ? null : 'https://example.com/stream.mp3',
     );
 
-    const earlier = makeChild('earlier');
+    const earlier = makeRadioChild('earlier');
 
     await expect(append(
-      [earlier, makeChild('stage4')],
+      [earlier, makeRadioChild('stage4')],
       {
         primarySeedId: 'tail',
         recommendationIds: ['stage4'],
@@ -1898,7 +2308,7 @@ describe('Radio Infinite guarded append', () => {
     });
 
     await append(
-      [makeChild('earlier'), makeChild('stage4')],
+      [makeRadioChild('earlier'), makeRadioChild('stage4')],
       {
         primarySeedId: 'tail',
         recommendationIds: ['stage4'],
@@ -1929,7 +2339,7 @@ describe('Radio Infinite guarded append', () => {
     );
 
     await append(
-      [makeChild('earlier'), makeChild('stage4')],
+      [makeRadioChild('earlier'), makeRadioChild('stage4')],
       {
         primarySeedId: 'tail',
         recommendationIds: ['stage4'],
@@ -1956,7 +2366,7 @@ describe('Radio Infinite guarded append', () => {
     );
 
     await expect(append(
-      [makeChild('stage4')],
+      [makeRadioChild('stage4')],
       {
         primarySeedId: 'tail',
         recommendationIds: ['stage4'],
@@ -1974,7 +2384,7 @@ describe('Radio Infinite guarded append', () => {
     (getStreamUrl as jest.Mock).mockReturnValue(null);
 
     await expect(append(
-      [makeChild('stage4')],
+      [makeRadioChild('stage4')],
       {
         primarySeedId: 'tail',
         recommendationIds: ['stage4'],
@@ -2006,7 +2416,7 @@ describe('Radio Infinite guarded append', () => {
 
     (getStreamUrl as jest.Mock).mockReturnValue(null);
 
-    await expect(append([makeChild('unplayable')])).resolves.toEqual([]);
+    await expect(append([makeRadioChild('unplayable')])).resolves.toEqual([]);
 
     expect(mockTP.addToQueue).not.toHaveBeenCalled();
     expect(persistRadioSeed).not.toHaveBeenCalled();
@@ -2026,7 +2436,7 @@ describe('Radio Infinite guarded append', () => {
 
     await expect(
       appendRadioInfiniteRecommendations(
-        [makeChild('stale')],
+        [makeRadioChild('stale')],
         generation,
         () => false,
       ),
@@ -2045,7 +2455,7 @@ describe('Radio Infinite guarded append', () => {
     await clearQueue();
     jest.clearAllMocks();
 
-    await expect(append([makeChild('recommendation')])).resolves.toEqual([]);
+    await expect(append([makeRadioChild('recommendation')])).resolves.toEqual([]);
 
     expect(mockTP.addToQueue).not.toHaveBeenCalled();
     expect(mockTP.setQueue).not.toHaveBeenCalled();
@@ -2058,7 +2468,7 @@ describe('Radio Infinite guarded append', () => {
 
     mockTP.addToQueue.mockRejectedValueOnce(new Error('Native append failed'));
 
-    await expect(append([makeChild('recommendation')]))
+    await expect(append([makeRadioChild('recommendation')]))
       .rejects.toThrow('Native append failed');
 
     expect(radioInfiniteSeedSession.getSnapshot()).toEqual(previous);
@@ -2077,16 +2487,16 @@ describe('Radio Infinite guarded append', () => {
   it('suppresses further appends until a successful full replacement', async () => {
     dispatcher.markRadioQueueUncertain();
 
-    await expect(append([makeChild('blocked')])).resolves.toEqual([]);
+    await expect(append([makeRadioChild('blocked')])).resolves.toEqual([]);
 
     expect(mockTP.addToQueue).not.toHaveBeenCalled();
 
-    const replacement = makeChild('replacement');
+    const replacement = makeRadioChild('replacement');
     await playTrack(replacement, [replacement]);
 
     expect(dispatcher.canRefillRadioInfinite()).toBe(true);
 
-    const recommendation = makeChild('accepted');
+    const recommendation = makeRadioChild('accepted');
 
     await expect(append([recommendation])).resolves.toEqual([recommendation]);
 
@@ -2112,7 +2522,7 @@ describe('Radio Infinite native append races', () => {
   beforeEach(async () => {
     playbackSettingsStore.getState().setRepeatMode('radio');
 
-    const queue = [makeChild('primary'), makeChild('tail')];
+    const queue = [makeRadioChild('primary'), makeRadioChild('tail')];
     await playTrack(queue[0], queue);
 
     radioInfiniteSeedSession.restore({
@@ -2136,7 +2546,7 @@ describe('Radio Infinite native append races', () => {
     const revision = dispatcher.getRadioQueueRevision();
 
     const append = appendRadioInfiniteRecommendations(
-      [makeChild('recommendation')],
+      [makeRadioChild('recommendation')],
       generation,
       () =>
         dispatcher.getRadioQueueRevision() === revision &&
@@ -2261,7 +2671,7 @@ describe('Radio Infinite native append races', () => {
 
     await pending.entered.promise;
 
-    const replacement = makeChild('new-primary');
+    const replacement = makeRadioChild('new-primary');
     const selection = playTrack(replacement, [replacement]);
 
     try {
@@ -2350,7 +2760,7 @@ describe('Radio Infinite native append races', () => {
     const revision = dispatcher.getRadioQueueRevision();
 
     const append = appendRadioInfiniteRecommendations(
-      [makeChild('stale')],
+      [makeRadioChild('stale')],
       generation,
       () => dispatcher.getRadioQueueRevision() === revision,
     );
