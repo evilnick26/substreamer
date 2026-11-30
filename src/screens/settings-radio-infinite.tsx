@@ -5,6 +5,7 @@ import { ScrollView } from 'react-native';
 import { BottomChrome } from '../components/BottomChrome';
 import { GradientBackground } from '../components/GradientBackground';
 import { RadioInfiniteCard } from '../components/settings/RadioInfiniteCard';
+import { RadioInfiniteProgressionCard } from '../components/settings/RadioInfiniteProgressionCard';
 import { settingsStyles } from '../styles/settingsStyles';
 
 export function SettingsRadioInfiniteScreen() {
@@ -17,6 +18,7 @@ export function SettingsRadioInfiniteScreen() {
         contentContainerStyle={[settingsStyles.content, { paddingTop: headerHeight + 16 }]}
         showsVerticalScrollIndicator={false}
       >
+        <RadioInfiniteProgressionCard />
         <RadioInfiniteCard />
       </ScrollView>
       <BottomChrome withSafeAreaPadding />

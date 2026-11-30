@@ -14,6 +14,34 @@ export interface RadioInfiniteRefillPolicy {
   readonly refillThreshold: number;
 }
 
+export type RadioInfinitePolicyParameter =
+  keyof RadioInfiniteRefillPolicy;
+
+export interface RadioInfinitePolicyBounds {
+  readonly minimum: number;
+  readonly maximum: number;
+}
+
+/**
+ * Shared parameter constraints for policy validation and Settings controls.
+ * Target and minimum are interdependent.
+ */
+export function getRadioInfinitePolicyBounds(
+  parameter: RadioInfinitePolicyParameter,
+  policy: RadioInfiniteRefillPolicy,
+): RadioInfinitePolicyBounds {
+  switch (parameter) {
+    case 'target':
+      return { minimum: Math.max(1, policy.minimum), maximum: 30 };
+    case 'minimum':
+      return { minimum: 1, maximum: policy.target };
+    case 'requestSize':
+      return { minimum: 1, maximum: 30 };
+    case 'refillThreshold':
+      return { minimum: 0, maximum: 15 };
+  }
+}
+
 /**
  * Immutable factory defaults.
  * User-defined starts with Balanced's factory values but is independent.
@@ -105,25 +133,23 @@ export function createRadioInfiniteRefillPolicy(
     refillThreshold: policy.refillThreshold,
   };
 
-  assertIntegerInRange('Refill target', replacement.target, 1, 30);
-  assertIntegerInRange(
-    'Minimum acceptable',
-    replacement.minimum,
-    1,
-    replacement.target,
-  );
-  assertIntegerInRange(
-    'AMA request size',
-    replacement.requestSize,
-    1,
-    30,
-  );
-  assertIntegerInRange(
-    'Refill threshold',
-    replacement.refillThreshold,
-    0,
-    15,
-  );
+  const parameters = [
+    ['target', 'Refill target'],
+    ['minimum', 'Minimum acceptable'],
+    ['requestSize', 'AMA request size'],
+    ['refillThreshold', 'Refill threshold'],
+  ] as const;
+
+  for (const [parameter, label] of parameters) {
+    const bounds = getRadioInfinitePolicyBounds(parameter, replacement);
+
+    assertIntegerInRange(
+      label,
+      replacement[parameter],
+      bounds.minimum,
+      bounds.maximum,
+    );
+  }
 
   return Object.freeze(replacement);
 }

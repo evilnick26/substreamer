@@ -328,3 +328,60 @@ describe('Radio Infinite policy validation (#088)', () => {
     },
   );
 });
+
+describe('Shared progression policy bounds (#99)', () => {
+  test.each([
+    { target: 0, minimum: 0 },
+    { target: -1, minimum: -1 },
+    { target: 31, minimum: 31 },
+    { target: NaN, minimum: NaN },
+    { target: Infinity, minimum: Infinity },
+    { target: 5.5, minimum: 5.5 },
+    { target: 1, minimum: NaN },
+    { target: 1, minimum: -Infinity },
+  ])(
+    'rejects simultaneously malformed target/minimum values %j',
+    (values) => {
+      setRadioInfiniteRefillPolicy('balanced', customPolicy);
+
+      const previous = getRadioInfiniteRefillPolicy('balanced');
+
+      expect(() =>
+        setRadioInfiniteRefillPolicy('balanced', {
+          ...customPolicy,
+          ...values,
+        }),
+      ).toThrow(RangeError);
+
+      expect(getRadioInfiniteRefillPolicy('balanced')).toBe(previous);
+    },
+  );
+
+  test.each([
+    'target',
+    'minimum',
+    'requestSize',
+    'refillThreshold',
+  ] as const)(
+    'rejects a missing %s without replacing the policy',
+    (field) => {
+      setRadioInfiniteRefillPolicy('balanced', customPolicy);
+
+      const previous = getRadioInfiniteRefillPolicy('balanced');
+      const incomplete: Partial<RadioInfiniteRefillPolicy> = {
+        ...customPolicy,
+      };
+
+      const malformed = { ...incomplete, [field]: undefined };
+
+      expect(() =>
+        setRadioInfiniteRefillPolicy(
+          'balanced',
+          malformed as RadioInfiniteRefillPolicy,
+        ),
+      ).toThrow(RangeError);
+
+      expect(getRadioInfiniteRefillPolicy('balanced')).toBe(previous);
+    },
+  );
+});

@@ -216,3 +216,273 @@ describe('Dedicated Radio Infinite Settings (#99)', () => {
     });
   });
 });
+
+describe('Radio Infinite progression configuration (#99)', () => {
+  beforeEach(async () => {
+    await playbackSettingsStore.persist.rehydrate();
+    playbackSettingsStore.setState(
+      playbackSettingsStore.getInitialState(),
+      true,
+    );
+    jest.clearAllMocks();
+  });
+
+  function selectStyle(current: string, next: string): void {
+    fireEvent.press(screen.getByText(current));
+    fireEvent.press(screen.getByText(next));
+  }
+
+  function step(
+    direction: 'Increase' | 'Decrease',
+    parameter: string,
+  ): void {
+    fireEvent.press(screen.getByRole('button', {
+      name: `${direction} ${parameter}`,
+    }));
+  }
+
+  function expectValue(parameter: string, value: number): void {
+    expect(
+      screen.getByLabelText(`${parameter}: ${value}`),
+    ).toBeTruthy();
+  }
+
+  it('displays Balanced and its factory policy initially', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    expect(screen.getByText('Balanced')).toBeTruthy();
+    expectValue('Refill target', 10);
+    expectValue('Minimum acceptable', 5);
+    expectValue('AMA request size', 20);
+    expectValue('Refill threshold', 3);
+
+    expect(
+      screen.queryByText('Reset Balanced to defaults'),
+    ).toBeNull();
+  });
+
+  it.each([
+    ['Spontaneous', 'spontaneous', 3, 3, 8, 1],
+    ['Adventurous', 'adventurous', 5, 3, 10, 2],
+    ['Considered', 'considered', 15, 10, 30, 4],
+    ['User-defined', 'user-defined', 10, 5, 20, 3],
+  ] as const)(
+    'selects %s without activating Radio Infinite',
+    (label, style, target, minimum, requestSize, threshold) => {
+      playbackSettingsStore.setState({ repeatMode: 'off' });
+
+      render(<SettingsRadioInfiniteScreen />);
+
+      selectStyle('Balanced', label);
+
+      expect(playbackSettingsStore.getState()).toMatchObject({
+        radioProgressionStyle: style,
+        repeatMode: 'off',
+      });
+
+      expectValue('Refill target', target);
+      expectValue('Minimum acceptable', minimum);
+      expectValue('AMA request size', requestSize);
+      expectValue('Refill threshold', threshold);
+
+      selectStyle(label, 'Balanced');
+
+      expect(playbackSettingsStore.getState()).toMatchObject({
+        radioProgressionStyle: 'balanced',
+        repeatMode: 'off',
+      });
+    },
+  );
+
+  it('preserves active Radio Infinite when changing style', () => {
+    playbackSettingsStore.setState({ repeatMode: 'radio' });
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    selectStyle('Balanced', 'Adventurous');
+
+    expect(playbackSettingsStore.getState()).toMatchObject({
+      radioProgressionStyle: 'adventurous',
+      repeatMode: 'radio',
+    });
+  });
+
+  it.each([
+    ['Refill target', 'target', 10],
+    ['Minimum acceptable', 'minimum', 5],
+    ['AMA request size', 'requestSize', 20],
+    ['Refill threshold', 'refillThreshold', 3],
+  ] as const)(
+    'increments and decrements %s',
+    (label, field, initial) => {
+      render(<SettingsRadioInfiniteScreen />);
+
+      step('Increase', label);
+
+      expectValue(label, initial + 1);
+      expect(
+        playbackSettingsStore.getState()
+          .radioPolicyOverrides.balanced?.[field],
+      ).toBe(initial + 1);
+
+      step('Decrease', label);
+
+      expectValue(label, initial);
+      expect(
+        playbackSettingsStore.getState()
+          .radioPolicyOverrides.balanced?.[field],
+      ).toBe(initial);
+    },
+  );
+
+  it('enforces the relationship between target and minimum', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    selectStyle('Balanced', 'Spontaneous');
+
+    expect(screen.getByRole('button', {
+      name: 'Decrease Refill target',
+    })).toBeDisabled();
+
+    expect(screen.getByRole('button', {
+      name: 'Increase Minimum acceptable',
+    })).toBeDisabled();
+
+    step('Increase', 'Refill target');
+    step('Increase', 'Minimum acceptable');
+
+    expectValue('Refill target', 4);
+    expectValue('Minimum acceptable', 4);
+
+    expect(screen.getByRole('button', {
+      name: 'Decrease Refill target',
+    })).toBeDisabled();
+
+    step('Decrease', 'Minimum acceptable');
+    step('Decrease', 'Refill target');
+
+    expectValue('Refill target', 3);
+    expectValue('Minimum acceptable', 3);
+  });
+
+  it.each([
+    ['Refill target', 'target', 1, 30],
+    ['Minimum acceptable', 'minimum', 1, 30],
+    ['AMA request size', 'requestSize', 1, 30],
+    ['Refill threshold', 'refillThreshold', 0, 15],
+  ] as const)(
+    'enforces absolute bounds for %s',
+    (label, field, lower, upper) => {
+      const settings = playbackSettingsStore.getState();
+
+      settings.setRadioPolicyOverride('balanced', {
+        target: field === 'target' ? 1 : 30,
+        minimum: 1,
+        requestSize: 1,
+        refillThreshold: 0,
+      });
+
+      render(<SettingsRadioInfiniteScreen />);
+
+      expectValue(label, lower);
+
+      expect(screen.getByRole('button', {
+        name: `Decrease ${label}`,
+      })).toBeDisabled();
+
+      act(() => {
+        playbackSettingsStore.getState().setRadioPolicyOverride(
+          'balanced',
+          {
+            target: 30,
+            minimum: field === 'minimum' ? 30 : 1,
+            requestSize: 30,
+            refillThreshold: 15,
+          },
+        );
+      });
+
+      expectValue(label, upper);
+
+      expect(screen.getByRole('button', {
+        name: `Increase ${label}`,
+      })).toBeDisabled();
+    },
+  );
+
+  it('uses current policy values during rapid successive presses', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    const increase = screen.getByRole('button', {
+      name: 'Increase Refill target',
+    });
+
+    act(() => {
+      for (let index = 0; index < 25; index++) {
+        fireEvent.press(increase);
+      }
+    });
+
+    expectValue('Refill target', 30);
+
+    expect(
+      playbackSettingsStore.getState()
+        .radioPolicyOverrides.balanced?.target,
+    ).toBe(30);
+
+    expect(screen.getByRole('button', {
+      name: 'Increase Refill target',
+    })).toBeDisabled();
+  });
+
+  it('retains independent edits when switching styles', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    step('Increase', 'Refill target');
+    expectValue('Refill target', 11);
+
+    selectStyle('Balanced', 'User-defined');
+    expectValue('Refill target', 10);
+
+    step('Decrease', 'Refill target');
+    expectValue('Refill target', 9);
+
+    selectStyle('User-defined', 'Balanced');
+    expectValue('Refill target', 11);
+
+    selectStyle('Balanced', 'User-defined');
+    expectValue('Refill target', 9);
+
+    expect(playbackSettingsStore.getState().radioPolicyOverrides)
+      .toMatchObject({
+        balanced: { target: 11 },
+        'user-defined': { target: 9 },
+      });
+  });
+
+  it('resets only the selected policy override', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    step('Increase', 'Refill target');
+
+    selectStyle('Balanced', 'User-defined');
+    step('Decrease', 'Refill target');
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Reset User-defined to defaults',
+    }));
+
+    expectValue('Refill target', 10);
+
+    const settings = playbackSettingsStore.getState();
+
+    expect(settings.radioProgressionStyle).toBe('user-defined');
+    expect(settings.radioPolicyOverrides['user-defined'])
+      .toBeUndefined();
+    expect(settings.radioPolicyOverrides.balanced?.target).toBe(11);
+
+    expect(
+      screen.queryByText('Reset User-defined to defaults'),
+    ).toBeNull();
+  });
+});
