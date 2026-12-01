@@ -684,7 +684,7 @@ export function MoreOptionsSheet() {
   // "after current" and "at the end" sit side by side.
   const showPlayNext = !isPlayerSource && entity?.type === 'song';
   const showAddBookmark = isPlayerSource && entity.type === 'song';
-  const showPlayMoreLikeThis = !isPlayerSource && !offline && canPlayMoreLikeThis(entity);
+  const showPlayMoreLikeThis = !offline && canPlayMoreLikeThis(entity);
   const showDetails = hasAlbumDetails(entity);
   const showTrackDetails = hasTrackDetails(entity);
   const showShare = !offline && canShare(entity) && canUserShare();

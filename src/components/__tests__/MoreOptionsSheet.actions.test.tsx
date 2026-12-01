@@ -1308,21 +1308,70 @@ describe('MoreOptionsSheet — phone Now Playing audio output', () => {
 });
 
 
-describe('NPS overflow cleanup', () => {
-  const playerSources = ['player-phone-portrait', 'player-tablet-portrait', 'player-tablet-landscape', 'player-tablet-splitview'] as const;
-  it.each(playerSources)('shows bookmarks but hides recommendations for %s online and offline', (source) => {
-    const view = open(songEntity, source);
-    expect(screen.getByText('Add bookmark')).toBeTruthy();
-    expect(screen.queryByText('Play More Like This')).toBeNull();
-    mockOfflineMode = true;
-    view.rerender(<MoreOptionsSheet />);
-    expect(screen.getByText('Add bookmark')).toBeTruthy();
-    expect(screen.queryByText('Play More Like This')).toBeNull();
-  });
-  it.each(['default', 'playlist-detail'] as const)('retains recommendations in %s', (source) => {
-    open(songEntity, source);
-    fireEvent.press(screen.getByText('Play More Like This'));
-    expect(playMoreLikeThis).toHaveBeenCalledWith(song);
-    expect(screen.queryByText('Add bookmark')).toBeNull();
-  });
+describe('NPS overflow recommendations', () => {
+  const playerSources = [
+    'player-phone-portrait',
+    'player-tablet-portrait',
+    'player-tablet-landscape',
+    'player-tablet-splitview',
+  ] as const;
+
+  it.each(playerSources)(
+    'shows bookmarks and recommendations for %s online',
+    (source) => {
+      open(songEntity, source);
+      expect(screen.getByText('Add bookmark')).toBeTruthy();
+      expect(screen.getByText('Play More Like This')).toBeTruthy();
+    },
+  );
+
+  it.each(playerSources)(
+    'retains bookmarks but hides recommendations for %s offline',
+    (source) => {
+      mockOfflineMode = true;
+      open(songEntity, source);
+      expect(screen.getByText('Add bookmark')).toBeTruthy();
+      expect(screen.queryByText('Play More Like This')).toBeNull();
+    },
+  );
+
+  it.each(playerSources)(
+    'starts recommendations and closes the menu for %s',
+    (source) => {
+      open(songEntity, source);
+      fireEvent.press(screen.getByText('Play More Like This'));
+      sheetClosed();
+      expect(playMoreLikeThis).toHaveBeenCalledTimes(1);
+      expect(playMoreLikeThis).toHaveBeenCalledWith(song);
+    },
+  );
+
+  it.each([albumEntity, artistEntity, playlistEntity])(
+    'does not offer song recommendations for $type in the player menu',
+    (entity) => {
+      open(entity, 'player-phone-portrait');
+      expect(screen.queryByText('Play More Like This')).toBeNull();
+    },
+  );
+
+  it.each(['default', 'playlist-detail'] as const)(
+    'retains recommendations in %s',
+    (source) => {
+      open(songEntity, source);
+      expect(screen.queryByText('Add bookmark')).toBeNull();
+      fireEvent.press(screen.getByText('Play More Like This'));
+      sheetClosed();
+      expect(playMoreLikeThis).toHaveBeenCalledTimes(1);
+      expect(playMoreLikeThis).toHaveBeenCalledWith(song);
+    },
+  );
+
+  it.each(['default', 'playlist-detail'] as const)(
+    'hides recommendations in %s offline',
+    (source) => {
+      mockOfflineMode = true;
+      open(songEntity, source);
+      expect(screen.queryByText('Play More Like This')).toBeNull();
+    },
+  );
 });
