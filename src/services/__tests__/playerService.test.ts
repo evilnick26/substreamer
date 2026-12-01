@@ -153,6 +153,7 @@ import {
   removeFromQueue,
   removeNonDownloadedTracks,
   cycleRepeatMode,
+  applyRepeatMode,
   applyPlaybackRate,
   shuffleQueue,
   canSkipToPrevious,
@@ -764,6 +765,97 @@ describe('cycleRepeatMode', () => {
   });
 });
 
+describe('applyRepeatMode — explicit transitions (#99)', () => {
+  const { requestRadioInfiniteRefill } = require('../radioInfiniteDispatcher');
+
+  it.each([
+    ['off', 'off'],
+    ['all', 'queue'],
+    ['one', 'track'],
+  ] as const)(
+    'directly applies %s and its native equivalent %s',
+    async (mode, nativeMode) => {
+      playbackSettingsStore.setState({ repeatMode: 'radio' });
+      const generation = playbackSettingsStore.getState().repeatGeneration;
+
+      await applyRepeatMode(mode);
+
+      expect(playbackSettingsStore.getState().repeatMode).toBe(mode);
+      expect(playbackSettingsStore.getState().repeatGeneration)
+        .toBe(generation + 1);
+      expect(mockTP.setRepeatMode).toHaveBeenLastCalledWith(nativeMode);
+      expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['off', 'all', 'one'] as const)(
+    'directly activates Radio Infinite from %s',
+    async (initialMode) => {
+      playbackSettingsStore.setState({ repeatMode: initialMode });
+      const generation = playbackSettingsStore.getState().repeatGeneration;
+
+      await applyRepeatMode('radio');
+
+      expect(playbackSettingsStore.getState().repeatMode).toBe('radio');
+      expect(playbackSettingsStore.getState().repeatGeneration)
+        .toBe(generation + 1);
+      expect(mockTP.setRepeatMode).toHaveBeenLastCalledWith('off');
+      expect(requestRadioInfiniteRefill).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    ['all', 'queue'],
+    ['off', 'off'],
+  ] as const)(
+    'honours offline fallback %s during direct RI activation',
+    async (fallback, nativeMode) => {
+      playbackSettingsStore.setState({
+        repeatMode: 'one',
+        radioOfflineFallback: fallback,
+      });
+
+      mockSetOfflineMode(true);
+
+      await applyRepeatMode('radio');
+
+      expect(playbackSettingsStore.getState().repeatMode).toBe(fallback);
+      expect(mockTP.setRepeatMode).toHaveBeenLastCalledWith(nativeMode);
+      expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not request a refill after activation has been superseded', async () => {
+    let releaseFirst!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    mockTP.setRepeatMode.mockImplementationOnce(() => pending);
+    playbackSettingsStore.setState({ repeatMode: 'off' });
+
+    const activating = applyRepeatMode('radio');
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(mockTP.setRepeatMode).toHaveBeenCalledWith('off');
+
+    const deactivating = applyRepeatMode('all');
+
+    expect(playbackSettingsStore.getState().repeatMode).toBe('all');
+
+    releaseFirst();
+
+    await Promise.all([activating, deactivating]);
+
+    expect(mockTP.setRepeatMode.mock.calls.map(
+      (call: unknown[]) => call[0],
+    )).toEqual(['off', 'queue']);
+
+    expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
+  });
+});
+
 describe('Radio Infinite offline fallback — regression', () => {
   // Native repeat updates are serialized through a promise chain; drain it
   // before inspecting the mock, rather than relying on arbitrary timeouts.
@@ -1221,7 +1313,12 @@ describe('Radio Infinite primary seed on repeat-mode transitions', () => {
     radioInfiniteSeedSession.clear();
   });
 
-  it('captures the currently playing song when Radio is enabled', async () => {
+  it.each([
+    ['conventional cycling', cycleRepeatMode],
+    ['direct activation', () => applyRepeatMode('radio')],
+  ] as const)(
+    'captures the currently playing song when Radio is enabled via %s',
+    async (_route, activate) => {
     const queue = [
       makeChild('first'),
       makeChild('current'),
@@ -1238,7 +1335,7 @@ describe('Radio Infinite primary seed on repeat-mode transitions', () => {
     });
 
     playbackSettingsStore.setState({ repeatMode: 'one' });
-    await cycleRepeatMode();
+    await activate();
 
     const { seed } = radioInfiniteSeedSession.getSnapshot();
 
@@ -1253,9 +1350,14 @@ describe('Radio Infinite primary seed on repeat-mode transitions', () => {
       ));
   });
 
-  it('waits for a playback selection when Radio is enabled with no current track', async () => {
+  it.each([
+    ['conventional cycling', cycleRepeatMode],
+    ['direct activation', () => applyRepeatMode('radio')],
+  ] as const)(
+    'waits for a playback selection when Radio is enabled without a track via %s',
+    async (_route, activate) => {
     playbackSettingsStore.setState({ repeatMode: 'one' });
-    await cycleRepeatMode();
+    await activate();
 
     expect(radioInfiniteSeedSession.getSnapshot().seed).toBeNull();
 

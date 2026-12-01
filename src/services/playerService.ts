@@ -1400,9 +1400,14 @@ export async function cycleRepeatMode(): Promise<void> {
   const current = playbackSettingsStore.getState().repeatMode;
   const next: RepeatModeSetting =
     current === 'off' ? 'all' : current === 'all' ? 'one' : current === 'one' ? 'radio' : 'off';
+  await applyRepeatMode(next);
+}
+
+/** Apply an explicit repeat mode through the shared playback transition (#99). */
+export async function applyRepeatMode(mode: RepeatModeSetting): Promise<void> {
   // The store subscription immediately falls back if Radio is selected offline.
   // Read the effective value rather than applying a stale requested mode.
-  playbackSettingsStore.getState().setRepeatMode(next);
+  playbackSettingsStore.getState().setRepeatMode(mode);
   const effective = playbackSettingsStore.getState().repeatMode;
   const generation = playbackSettingsStore.getState().repeatGeneration;
   await applyNativeRepeatMode(effective);
