@@ -204,7 +204,12 @@ jest.mock('@/store/lyricsStore', () => {
   return { lyricsStore: store };
 });
 
+jest.mock('@/components/RadioInfiniteStyleIcon', () => ({
+  RadioInfiniteStyleIcon: () => null,
+}));
+
 jest.mock('@/services/playerService', () => ({
+  selectRadioInfiniteProgressionStyle: jest.fn(async () => {}),
   clearQueue: jest.fn(),
   retryPlayback: jest.fn(),
   seekTo: jest.fn(),
@@ -882,7 +887,7 @@ describe('refined landscape parity', () => {
     expect(screen.getByText('Test Album')).toBeTruthy();
   });
 
-  it('removes standalone sleep/Cast even when settings enable them, preserving Favorite and Bookmark first', () => {
+  it('removes standalone sleep/Cast even when settings enable them, preserving Favorite and Radio Infinite', () => {
     const { playbackSettingsStore } = require('@/store/playbackSettingsStore');
     act(() => playbackSettingsStore.setState({ showSleepTimerButton: true, showSkipIntervalButtons: true }));
     const screen = render(<PlayerPhonePortrait landscape />);
@@ -892,7 +897,10 @@ describe('refined landscape parity', () => {
     const row = screen.getByTestId('landscape-secondary-row');
     const controls = row.findAll(node => node.props.accessibilityRole === 'button');
     const labels = [...new Set(controls.map(node => node.props.accessibilityLabel))];
-    expect(labels).toEqual(['Add to Favorites', 'Play More Like This']);
+    expect(labels).toEqual([
+      'Add to Favorites',
+      'Radio Infinite inactive, Balanced',
+    ]);
     const { StyleSheet } = require('react-native');
     expect(StyleSheet.flatten(row.props.style).justifyContent).toBe('flex-end');
     expect(screen.queryByTestId('rate-button')).toBeNull();
@@ -902,22 +910,33 @@ describe('refined landscape parity', () => {
     act(() => playbackSettingsStore.setState({ showSleepTimerButton: false, showSkipIntervalButtons: false }));
   });
 
-  it('keeps favorite state and disables recommendations offline', () => {
+  it('keeps favorite state and Radio Infinite style access offline', () => {
     const { favoritesStore } = require('@/store/favoritesStore');
-    const { toggleStar, playMoreLikeThis } = require('@/services/moreOptionsService');
+    const { toggleStar } = require('@/services/moreOptionsService');
     const { offlineModeStore } = require('@/store/offlineModeStore');
+    const { playbackSettingsStore } = require('@/store/playbackSettingsStore');
+
+    playbackSettingsStore.setState({
+      repeatMode: 'off',
+      radioProgressionStyle: 'balanced',
+    });
+
     const screen = render(<PlayerPhonePortrait landscape />);
+
     fireEvent.press(screen.getByLabelText('Add to Favorites'));
     expect(toggleStar).toHaveBeenLastCalledWith('song', 'track-1');
+
     act(() => favoritesStore.getState().setOverride('track-1', true));
-    fireEvent.press(screen.getByLabelText('Play More Like This'));
-    expect(playMoreLikeThis).toHaveBeenLastCalledWith(MOCK_TRACK);
-    playMoreLikeThis.mockClear();
+
     act(() => offlineModeStore.setState({ offlineMode: true }));
-    expect(screen.getByLabelText('Remove from Favorites').props.accessibilityState.disabled).toBe(true);
-    expect(screen.getByLabelText('Play More Like This').props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(screen.getByLabelText('Play More Like This'));
-    expect(playMoreLikeThis).not.toHaveBeenCalled();
+
+    expect(
+      screen.getByLabelText('Remove from Favorites').props.accessibilityState.disabled,
+    ).toBe(true);
+
+    const radio = screen.getByLabelText('Radio Infinite inactive, Balanced');
+    expect(radio.props.accessibilityState.disabled).not.toBe(true);
+    expect(screen.queryByLabelText('Play More Like This')).toBeNull();
   });
 
   it.each([[800, 310, 310], [480, 220, 220], [420, 260, 188]])('uses the largest square for a measured %s by %s content area', (width, height, expected) => {
@@ -973,18 +992,41 @@ test('the compact custom header restores the native portrait header and uses cur
 });
 
 
-describe('NPS recommendations', () => {
+describe('NPS Radio Infinite and shared actions', () => {
   it.each([
     ['phone portrait', () => <PlayerPhonePortrait />],
     ['phone landscape', () => <PlayerPhonePortrait landscape />],
     ['tablet portrait', () => <PlayerTabletPortrait />],
-  ])('uses the current track from %s', (_name, element) => {
-    const { playMoreLikeThis } = require('@/services/moreOptionsService');
+  ])('renders one reactive Radio Infinite control in %s', (_name, element) => {
+    const { playbackSettingsStore } = require('@/store/playbackSettingsStore');
+    const { selectRadioInfiniteProgressionStyle } = require('@/services/playerService');
+
+    playbackSettingsStore.setState({
+      repeatMode: 'off',
+      radioProgressionStyle: 'balanced',
+    });
+
     const view = render(element());
-    expect(view.getAllByLabelText('Play More Like This')).toHaveLength(1);
+
+    expect(view.getAllByLabelText('Radio Infinite inactive, Balanced')).toHaveLength(1);
+    expect(view.queryByLabelText('Play More Like This')).toBeNull();
     expect(view.queryByLabelText('Add bookmark')).toBeNull();
-    fireEvent.press(view.getByLabelText('Play More Like This'));
-    expect(playMoreLikeThis).toHaveBeenLastCalledWith(MOCK_TRACK);
+
+    act(() => playbackSettingsStore.setState({
+      repeatMode: 'radio',
+      radioProgressionStyle: 'adventurous',
+    }));
+
+    expect(view.getAllByLabelText('Radio Infinite active, Adventurous')).toHaveLength(1);
+
+    act(() => playbackSettingsStore.setState({ repeatMode: 'off' }));
+
+    expect(view.getAllByLabelText('Radio Infinite inactive, Adventurous')).toHaveLength(1);
+    expect(selectRadioInfiniteProgressionStyle).not.toHaveBeenCalled();
+
+    act(() => playbackSettingsStore.setState({
+      radioProgressionStyle: 'balanced',
+    }));
   });
 
   it.each([true, false])('retains the shared bookmark handler without an enclosing menu, autoName=%s', (autoName) => {
@@ -1033,16 +1075,44 @@ describe('NPS recommendations', () => {
     expect(playMoreLikeThis).not.toHaveBeenCalled();
   });
 
-  it('preserves playback state across phone orientation changes and uses the new track', () => {
-    const { playMoreLikeThis } = require('@/services/moreOptionsService');
+  it('preserves playback and Radio Infinite state across phone orientation and track changes', () => {
+    const { playbackSettingsStore } = require('@/store/playbackSettingsStore');
+    const { selectRadioInfiniteProgressionStyle } = require('@/services/playerService');
+
+    playbackSettingsStore.setState({
+      repeatMode: 'radio',
+      radioProgressionStyle: 'considered',
+    });
+
     const view = render(<PlayerPhonePortrait />);
+
+    expect(view.getAllByLabelText('Radio Infinite active, Considered')).toHaveLength(1);
+
     view.rerender(<PlayerPhonePortrait landscape />);
+    expect(view.getAllByLabelText('Radio Infinite active, Considered')).toHaveLength(1);
+
     view.rerender(<PlayerPhonePortrait />);
-    expect(playerStore.getState()).toEqual(expect.objectContaining({ queue: MOCK_QUEUE, currentTrack: MOCK_TRACK, position: 30 }));
-    expect(playMoreLikeThis).not.toHaveBeenCalled();
-    expect(view.getAllByLabelText('Play More Like This')).toHaveLength(1);
-    act(() => playerStore.setState({ currentTrack: MOCK_QUEUE[1], currentTrackIndex: 1 }));
-    fireEvent.press(view.getByLabelText('Play More Like This'));
-    expect(playMoreLikeThis).toHaveBeenLastCalledWith(MOCK_QUEUE[1]);
+    expect(view.getAllByLabelText('Radio Infinite active, Considered')).toHaveLength(1);
+
+    expect(playerStore.getState()).toEqual(expect.objectContaining({
+      queue: MOCK_QUEUE,
+      currentTrack: MOCK_TRACK,
+      position: 30,
+    }));
+
+    act(() => playerStore.setState({
+      currentTrack: MOCK_QUEUE[1],
+      currentTrackIndex: 1,
+    }));
+
+    expect(view.getAllByLabelText('Radio Infinite active, Considered')).toHaveLength(1);
+    expect(playbackSettingsStore.getState().repeatMode).toBe('radio');
+    expect(playbackSettingsStore.getState().radioProgressionStyle).toBe('considered');
+    expect(selectRadioInfiniteProgressionStyle).not.toHaveBeenCalled();
+
+    act(() => playbackSettingsStore.setState({
+      repeatMode: 'off',
+      radioProgressionStyle: 'balanced',
+    }));
   });
 });

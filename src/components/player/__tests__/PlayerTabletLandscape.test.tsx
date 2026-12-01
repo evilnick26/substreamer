@@ -193,7 +193,12 @@ jest.mock('@/store/lyricsStore', () => {
   return { lyricsStore: store };
 });
 
+jest.mock('@/components/RadioInfiniteStyleIcon', () => ({
+  RadioInfiniteStyleIcon: () => null,
+}));
+
 jest.mock('@/services/playerService', () => ({
+  selectRadioInfiniteProgressionStyle: jest.fn(async () => {}),
   retryPlayback: jest.fn(),
   skipToNext: jest.fn(),
   skipToPrevious: jest.fn(),
@@ -351,13 +356,37 @@ it('places Repeat before Shuffle in the expanded transport row', () => {
   expect([...new Set(order)]).toEqual(ids);
 });
 
-it('offers one recommendation button in expanded tablet landscape', () => {
-  const { playMoreLikeThis } = require('@/services/moreOptionsService');
-  require('@/store/offlineModeStore').offlineModeStore.setState({ offlineMode: false });
+it('offers one reactive Radio Infinite control in expanded tablet landscape', () => {
+  const { playbackSettingsStore } = require('@/store/playbackSettingsStore');
+  const { selectRadioInfiniteProgressionStyle } = require('@/services/playerService');
+
+  playbackSettingsStore.setState({
+    repeatMode: 'off',
+    radioProgressionStyle: 'balanced',
+  });
+
   tabletLayoutStore.setState({ playerExpanded: true });
-  const view = render(<PlayerTabletLandscape expandProgress={{ value: 1 } as SharedValue<number>} />);
-  expect(view.getAllByLabelText('Play More Like This')).toHaveLength(1);
+
+  const view = render(
+    <PlayerTabletLandscape expandProgress={{ value: 1 } as SharedValue<number>} />,
+  );
+
+  expect(view.getAllByLabelText('Radio Infinite inactive, Balanced')).toHaveLength(1);
+  expect(view.queryByLabelText('Play More Like This')).toBeNull();
   expect(view.queryByLabelText('Add bookmark')).toBeNull();
-  fireEvent.press(view.getByLabelText('Play More Like This'));
-  expect(playMoreLikeThis).toHaveBeenLastCalledWith(MOCK_TRACK);
+
+  act(() => playbackSettingsStore.setState({
+    repeatMode: 'radio',
+    radioProgressionStyle: 'spontaneous',
+  }));
+
+  expect(view.getAllByLabelText('Radio Infinite active, Spontaneous')).toHaveLength(1);
+
+  act(() => playbackSettingsStore.setState({
+    repeatMode: 'off',
+    radioProgressionStyle: 'balanced',
+  }));
+
+  expect(view.getAllByLabelText('Radio Infinite inactive, Balanced')).toHaveLength(1);
+  expect(selectRadioInfiniteProgressionStyle).not.toHaveBeenCalled();
 });

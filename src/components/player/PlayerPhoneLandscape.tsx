@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { useTranslation } from 'react-i18next';
 import { useRouter } from 'expo-router';
 
-import { PlayMoreLikeThisButton } from '@/components/PlayMoreLikeThisButton';
+import { RadioInfiniteButton } from '@/components/RadioInfiniteButton';
 import { CachedImage } from '@/components/CachedImage';
 import { FavoriteButton } from '@/components/FavoriteButton';
 import { PlaybackSourceBadge } from '@/components/PlaybackSourceBadge';
@@ -124,7 +124,7 @@ export function PlayerPhoneLandscape({
           </View>
           <View testID="landscape-secondary-row" style={styles.secondary}>
             <FavoriteButton trackId={currentTrack.id} style={styles.secondaryButton} />
-            <PlayMoreLikeThisButton style={styles.secondaryButton} />
+            <RadioInfiniteButton style={styles.secondaryButton} />
           </View>
         </View>
       </View>

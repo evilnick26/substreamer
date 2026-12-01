@@ -27,7 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { AlbumInfoContent } from '@/components/AlbumInfoContent';
 import { PlayerLyricsOrProgress } from '@/components/PlayerLyricsOrProgress';
 import { LyricsContent } from '@/components/LyricsContent';
-import { PlayMoreLikeThisButton } from '@/components/PlayMoreLikeThisButton';
+import { RadioInfiniteButton } from '@/components/RadioInfiniteButton';
 import { CachedImage } from '@/components/CachedImage';
 import { FavoriteButton } from '@/components/FavoriteButton';
 import { EmptyState } from '@/components/EmptyState';
@@ -723,7 +723,7 @@ const PlayerContent = memo(function PlayerContent({
           </View>
           <View style={styles.trackActionColumn}>
             <FavoriteButton trackId={currentTrack.id} style={styles.favoriteButton} />
-            <PlayMoreLikeThisButton style={styles.favoriteButton} />
+            <RadioInfiniteButton style={styles.favoriteButton} />
           </View>
         </View>
       </View>
