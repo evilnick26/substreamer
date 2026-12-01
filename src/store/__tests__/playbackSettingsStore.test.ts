@@ -1,5 +1,11 @@
 jest.mock('../persistence/kvStorage', () => require('../persistence/__mocks__/kvStorage'));
 
+jest.mock('../../services/radioInfiniteLogger', () => ({
+  logRadioInfinite: jest.fn(),
+}));
+
+import { logRadioInfinite } from '../../services/radioInfiniteLogger';
+import { RADIO_INFINITE_REFILL_POLICIES } from '../../services/radioInfinitePolicyDefinitions';
 import { FORMAT_PRESETS, migratePlaybackSettings, playbackSettingsStore } from '../playbackSettingsStore';
 import { kvStorageSync } from '../persistence/kvStorage';
 
@@ -472,6 +478,280 @@ describe('playbackSettingsStore', () => {
 
       playbackSettingsStore.setState(initial, true);
       expect(playbackSettingsStore.getState().radioPolicyOverrides).toEqual({});
+    });
+  });
+
+  describe('Radio Infinite configuration diagnostics (#99)', () => {
+    const logger = jest.mocked(logRadioInfinite);
+    const defaults = RADIO_INFINITE_REFILL_POLICIES;
+    const customPolicy = {
+      target: 12,
+      minimum: 6,
+      requestSize: 24,
+      refillThreshold: 5,
+    };
+
+    const state = () => playbackSettingsStore.getState();
+
+    function expectEvent(
+      event: string,
+      payload: Record<string, unknown>,
+    ) {
+      expect(logger).toHaveBeenCalledTimes(1);
+      expect(logger).toHaveBeenCalledWith(
+        `CONFIG ${event} ${JSON.stringify(payload)}`,
+      );
+    }
+
+    beforeEach(() => {
+      logger.mockClear();
+    });
+
+    it.each(['off', 'radio'] as const)(
+      'logs a style change in repeat mode %s',
+      (repeatMode) => {
+        state().setRepeatMode(repeatMode);
+        state().setRadioProgressionStyle('adventurous');
+
+        expectEvent('style-changed', {
+          repeatMode,
+          previous: 'balanced',
+          current: 'adventurous',
+        });
+      },
+    );
+
+    it('does not log selecting the existing style', () => {
+      state().setRadioProgressionStyle('balanced');
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('does not log an invalid style', () => {
+      expect(() =>
+        state().setRadioProgressionStyle('invalid' as never),
+      ).toThrow(RangeError);
+
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs a complete effective policy change', () => {
+      state().setRadioPolicyOverride('balanced', customPolicy);
+
+      expectEvent('policy-changed', {
+        style: 'balanced',
+        previous: defaults.balanced,
+        current: customPolicy,
+      });
+    });
+
+    it('logs changes to an existing override', () => {
+      state().setRadioPolicyOverride('balanced', customPolicy);
+      logger.mockClear();
+
+      const replacement = { ...customPolicy, target: 15 };
+      state().setRadioPolicyOverride('balanced', replacement);
+
+      expectEvent('policy-changed', {
+        style: 'balanced',
+        previous: customPolicy,
+        current: replacement,
+      });
+    });
+
+    it('does not log an unchanged effective policy', () => {
+      state().setRadioPolicyOverride('balanced', {
+        ...defaults.balanced,
+      });
+
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('does not log an invalid policy', () => {
+      expect(() =>
+        state().setRadioPolicyOverride('balanced', {
+          ...customPolicy,
+          target: 31,
+        }),
+      ).toThrow(RangeError);
+
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs an individual policy reset', () => {
+      state().setRadioPolicyOverride('balanced', customPolicy);
+      logger.mockClear();
+
+      state().resetRadioPolicyOverride('balanced');
+
+      expectEvent('policy-reset', {
+        style: 'balanced',
+        previous: customPolicy,
+        current: defaults.balanced,
+      });
+    });
+
+    it('does not log resetting a default effective policy', () => {
+      state().setRadioPolicyOverride('balanced', defaults.balanced);
+      state().resetRadioPolicyOverride('balanced');
+
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs all-policy reset as one event', () => {
+      state().setRadioPolicyOverride('balanced', customPolicy);
+      state().setRadioPolicyOverride('user-defined', customPolicy);
+      logger.mockClear();
+
+      state().resetAllRadioPolicyOverrides();
+
+      expectEvent('all-policies-reset', {
+        previous: {
+          ...defaults,
+          balanced: customPolicy,
+          'user-defined': customPolicy,
+        },
+        current: defaults,
+      });
+    });
+
+    it('does not log resetting unchanged policies', () => {
+      state().resetAllRadioPolicyOverrides();
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs a minimum duration change', () => {
+      state().setRadioMinDuration(30);
+
+      expectEvent('duration-changed', {
+        previous: { minimum: 90, maximum: 480 },
+        current: { minimum: 30, maximum: 480 },
+      });
+    });
+
+    it('logs removing the maximum duration limit', () => {
+      state().setRadioMaxDuration(null);
+
+      expectEvent('duration-changed', {
+        previous: { minimum: 90, maximum: 480 },
+        current: { minimum: 90, maximum: null },
+      });
+    });
+
+    it('does not log invalid or unchanged duration limits', () => {
+      state().setRadioMinDuration(90);
+      state().setRadioMaxDuration(480);
+      state().setRadioMinDuration(481);
+      state().setRadioMaxDuration(89);
+
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs resetting duration limits', () => {
+      state().setRadioMinDuration(30);
+      state().setRadioMaxDuration(null);
+      logger.mockClear();
+
+      state().resetRadioDurationLimits();
+
+      expectEvent('duration-reset', {
+        previous: { minimum: 30, maximum: null },
+        current: { minimum: 90, maximum: 480 },
+      });
+    });
+
+    it('does not log resetting default duration limits', () => {
+      state().resetRadioDurationLimits();
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs an offline fallback change', () => {
+      state().setRadioOfflineFallback('off');
+
+      expectEvent('offline-fallback-changed', {
+        previous: 'all',
+        current: 'off',
+      });
+    });
+
+    it('does not log an unchanged offline fallback', () => {
+      state().setRadioOfflineFallback('all');
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('logs a global RI reset as one comprehensive event', () => {
+      state().setRepeatMode('radio');
+      state().setRadioProgressionStyle('user-defined');
+      state().setRadioPolicyOverride('user-defined', customPolicy);
+      state().setRadioMinDuration(30);
+      state().setRadioMaxDuration(null);
+      state().setRadioOfflineFallback('off');
+      logger.mockClear();
+
+      const generation = state().repeatGeneration;
+
+      state().resetRadioInfiniteSettings();
+
+      expectEvent('settings-reset', {
+        repeatMode: 'radio',
+        previous: {
+          progressionStyle: 'user-defined',
+          policies: {
+            ...defaults,
+            'user-defined': customPolicy,
+          },
+          duration: { minimum: 30, maximum: null },
+          offlineFallback: 'off',
+        },
+        current: {
+          progressionStyle: 'balanced',
+          policies: defaults,
+          duration: { minimum: 90, maximum: 480 },
+          offlineFallback: 'all',
+        },
+      });
+
+      expect(state().repeatMode).toBe('radio');
+      expect(state().repeatGeneration).toBe(generation);
+    });
+
+    it('does not log resetting default RI settings', () => {
+      state().resetRadioInfiniteSettings();
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('does not report hydration as a configuration change', async () => {
+      await kvStorageSync.setItem(
+        'substreamer-playback-settings',
+        JSON.stringify({
+          version: 1,
+          state: {
+            radioProgressionStyle: 'considered',
+            radioPolicyOverrides: {
+              considered: customPolicy,
+            },
+            radioMinDuration: 30,
+            radioMaxDuration: null,
+            radioOfflineFallback: 'off',
+          },
+        }),
+      );
+
+      await playbackSettingsStore.persist.rehydrate();
+
+      expect(state().radioProgressionStyle).toBe('considered');
+      expect(state().radioPolicyOverrides.considered).toEqual(customPolicy);
+      expect(state().radioMinDuration).toBe(30);
+      expect(state().radioMaxDuration).toBeNull();
+      expect(state().radioOfflineFallback).toBe('off');
+      expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('does not log unrelated playback settings changes', () => {
+      state().setPlaybackRate(1.5);
+      state().setRepeatMode('radio');
+      state().setRepeatMode('off');
+
+      expect(logger).not.toHaveBeenCalled();
     });
   });
 

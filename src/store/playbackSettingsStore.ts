@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { kvStorage } from './persistence';
+import { logRadioInfinite } from '../services/radioInfiniteLogger';
 import {
   DEFAULT_RADIO_MIN_DURATION,
   DEFAULT_RADIO_MAX_DURATION,
@@ -302,6 +303,56 @@ export interface PlaybackSettingsState {
   setReplayGainMode: (mode: ReplayGainModeSetting) => void;
 }
 
+/** Configuration diagnostics (#99). Only record meaningful changes. */
+function logRadioConfigurationChange(
+  event: string,
+  previous: unknown,
+  current: unknown,
+  context: Record<string, unknown> = {},
+): void {
+  if (JSON.stringify(previous) === JSON.stringify(current)) return;
+
+  logRadioInfinite(`CONFIG ${event} ${JSON.stringify({
+    ...context,
+    previous,
+    current,
+  })}`);
+}
+
+function getEffectiveRadioPolicy(
+  state: PlaybackSettingsState,
+  style: RadioInfiniteProgressionStyle,
+): RadioInfiniteRefillPolicy {
+  return state.radioPolicyOverrides[style] ??
+    RADIO_INFINITE_REFILL_POLICIES[style];
+}
+
+function getRadioPolicyConfiguration(state: PlaybackSettingsState) {
+  return {
+    spontaneous: getEffectiveRadioPolicy(state, 'spontaneous'),
+    adventurous: getEffectiveRadioPolicy(state, 'adventurous'),
+    balanced: getEffectiveRadioPolicy(state, 'balanced'),
+    considered: getEffectiveRadioPolicy(state, 'considered'),
+    'user-defined': getEffectiveRadioPolicy(state, 'user-defined'),
+  };
+}
+
+function getRadioDurationConfiguration(state: PlaybackSettingsState) {
+  return {
+    minimum: state.radioMinDuration,
+    maximum: state.radioMaxDuration,
+  };
+}
+
+function getRadioConfiguration(state: PlaybackSettingsState) {
+  return {
+    progressionStyle: state.radioProgressionStyle,
+    policies: getRadioPolicyConfiguration(state),
+    duration: getRadioDurationConfiguration(state),
+    offlineFallback: state.radioOfflineFallback,
+  };
+}
+
 const PERSIST_KEY = 'substreamer-playback-settings';
 
 /**
@@ -324,7 +375,7 @@ export function migratePlaybackSettings(persisted: any, version: number) {
 
 export const playbackSettingsStore = create<PlaybackSettingsState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       maxBitRate: null,
       streamFormat: 'raw',
       estimateContentLength: Platform.OS === 'android',
@@ -361,53 +412,123 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
           ? state.repeatGeneration
           : state.repeatGeneration + 1,
       })),
-      setRadioOfflineFallback: (radioOfflineFallback) => set({ radioOfflineFallback }),
-      setRadioMinDuration: (radioMinDuration) => set((state) =>
-        isValidRadioDurationPolicy(radioMinDuration, state.radioMaxDuration)
-          ? { radioMinDuration }
-          : state,
-      ),
-      setRadioMaxDuration: (radioMaxDuration) => set((state) =>
-        isValidRadioDurationPolicy(state.radioMinDuration, radioMaxDuration)
-          ? { radioMaxDuration }
-          : state,
-      ),
-      resetRadioDurationLimits: () => set({
-        radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
-        radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
-      }),
+      setRadioOfflineFallback: (radioOfflineFallback) => {
+        const previous = get().radioOfflineFallback;
+        set({ radioOfflineFallback });
+        logRadioConfigurationChange(
+          'offline-fallback-changed',
+          previous,
+          get().radioOfflineFallback,
+        );
+      },
+      setRadioMinDuration: (radioMinDuration) => {
+        const previous = getRadioDurationConfiguration(get());
+        set((state) =>
+          isValidRadioDurationPolicy(radioMinDuration, state.radioMaxDuration)
+            ? { radioMinDuration }
+            : state,
+        );
+        logRadioConfigurationChange(
+          'duration-changed',
+          previous,
+          getRadioDurationConfiguration(get()),
+        );
+      },
+      setRadioMaxDuration: (radioMaxDuration) => {
+        const previous = getRadioDurationConfiguration(get());
+        set((state) =>
+          isValidRadioDurationPolicy(state.radioMinDuration, radioMaxDuration)
+            ? { radioMaxDuration }
+            : state,
+        );
+        logRadioConfigurationChange(
+          'duration-changed',
+          previous,
+          getRadioDurationConfiguration(get()),
+        );
+      },
+      resetRadioDurationLimits: () => {
+        const previous = getRadioDurationConfiguration(get());
+        set({
+          radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
+          radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
+        });
+        logRadioConfigurationChange(
+          'duration-reset',
+          previous,
+          getRadioDurationConfiguration(get()),
+        );
+      },
       setRadioProgressionStyle: (radioProgressionStyle) => {
         assertValidProgressionStyle(radioProgressionStyle);
+        const previous = get().radioProgressionStyle;
         set({ radioProgressionStyle });
+        logRadioConfigurationChange(
+          'style-changed',
+          previous,
+          get().radioProgressionStyle,
+          { repeatMode: get().repeatMode },
+        );
       },
       setRadioPolicyOverride: (style, policy) => {
         assertValidProgressionStyle(style);
         const replacement = createRadioInfiniteRefillPolicy(policy);
+        const previous = getEffectiveRadioPolicy(get(), style);
         set((state) => ({
           radioPolicyOverrides: Object.freeze({
             ...state.radioPolicyOverrides,
             [style]: replacement,
           }),
         }));
+        logRadioConfigurationChange(
+          'policy-changed',
+          previous,
+          getEffectiveRadioPolicy(get(), style),
+          { style },
+        );
       },
       resetRadioPolicyOverride: (style) => {
         assertValidProgressionStyle(style);
+        const previous = getEffectiveRadioPolicy(get(), style);
         set((state) => {
           const overrides = { ...state.radioPolicyOverrides };
           delete overrides[style];
           return { radioPolicyOverrides: Object.freeze(overrides) };
         });
+        logRadioConfigurationChange(
+          'policy-reset',
+          previous,
+          getEffectiveRadioPolicy(get(), style),
+          { style },
+        );
       },
-      resetAllRadioPolicyOverrides: () => set({
-        radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
-      }),
-      resetRadioInfiniteSettings: () => set({
-        radioProgressionStyle: DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
-        radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
-        radioOfflineFallback: 'all',
-        radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
-        radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
-      }),
+      resetAllRadioPolicyOverrides: () => {
+        const previous = getRadioPolicyConfiguration(get());
+        set({
+          radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
+        });
+        logRadioConfigurationChange(
+          'all-policies-reset',
+          previous,
+          getRadioPolicyConfiguration(get()),
+        );
+      },
+      resetRadioInfiniteSettings: () => {
+        const previous = getRadioConfiguration(get());
+        set({
+          radioProgressionStyle: DEFAULT_RADIO_INFINITE_PROGRESSION_STYLE,
+          radioPolicyOverrides: EMPTY_RADIO_POLICY_OVERRIDES,
+          radioOfflineFallback: 'all',
+          radioMinDuration: DEFAULT_RADIO_MIN_DURATION,
+          radioMaxDuration: DEFAULT_RADIO_MAX_DURATION,
+        });
+        logRadioConfigurationChange(
+          'settings-reset',
+          previous,
+          getRadioConfiguration(get()),
+          { repeatMode: get().repeatMode },
+        );
+      },
       setPlaybackRate: (playbackRate) => set({ playbackRate }),
       setPitchCorrection: (pitchCorrection) => set({ pitchCorrection }),
       setDownloadMaxBitRate: (downloadMaxBitRate) => set({ downloadMaxBitRate }),
