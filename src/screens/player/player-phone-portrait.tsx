@@ -621,13 +621,9 @@ const PlayerContent = memo(function PlayerContent({
 
       {/* Playback controls */}
       <View testID="player-controls" style={[styles.controls, { paddingVertical: m.controlsPadV }]}>
-        {/* Shuffle toggle */}
+        {/* Repeat toggle */}
         <View style={styles.controlSideLeft}>
-          <ShuffleButton
-            onPress={handleShuffle}
-            disabled={shuffling || queueLength < 2}
-            size={m.sideIcon}
-          />
+          <RepeatButton size={m.sideIcon} />
         </View>
 
         {/* Transport controls */}
@@ -679,9 +675,13 @@ const PlayerContent = memo(function PlayerContent({
           </Pressable>
         </View>
 
-        {/* Repeat toggle */}
+        {/* Shuffle toggle */}
         <View style={styles.controlSideRight}>
-          <RepeatButton size={m.sideIcon} />
+          <ShuffleButton
+            onPress={handleShuffle}
+            disabled={shuffling || queueLength < 2}
+            size={m.sideIcon}
+          />
         </View>
       </View>
 

@@ -110,7 +110,7 @@ export function PlayerPhoneLandscape({
             />
           </ScrollView>
           <View testID="landscape-transport" style={styles.controls}>
-            <ShuffleButton onPress={handleShuffle} disabled={shuffling || queueLength < 2} size={24} />
+            <RepeatButton size={24} />
             <Pressable accessibilityRole="button" accessibilityLabel={t('previousTrack')} disabled={!canSkipPrevious} onPress={skipToPrevious} style={styles.button}>
               <Ionicons name="play-back" size={28} color={canSkipPrevious ? colors.textPrimary : colors.textSecondary} />
             </Pressable>
@@ -120,7 +120,7 @@ export function PlayerPhoneLandscape({
             <Pressable accessibilityRole="button" accessibilityLabel={t('nextTrack')} disabled={!canSkipNext} onPress={skipToNext} style={styles.button}>
               <Ionicons name="play-forward" size={28} color={canSkipNext ? colors.textPrimary : colors.textSecondary} />
             </Pressable>
-            <RepeatButton size={24} />
+            <ShuffleButton onPress={handleShuffle} disabled={shuffling || queueLength < 2} size={24} />
           </View>
           <View testID="landscape-secondary-row" style={styles.secondary}>
             <FavoriteButton trackId={currentTrack.id} style={styles.secondaryButton} />

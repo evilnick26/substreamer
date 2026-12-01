@@ -334,6 +334,23 @@ test('whole progress component is replaced for genuine cached lyrics and restore
 });
 
 
+it('places Repeat before Shuffle in the expanded transport row', () => {
+  tabletLayoutStore.setState({ playerExpanded: true });
+
+  const view = render(
+    <PlayerTabletLandscape expandProgress={{ value: 1 } as SharedValue<number>} />,
+  );
+
+  const transport = view.getByTestId('tablet-landscape-transport');
+  const ids = ['repeat-button', 'shuffle-button'];
+
+  const order = transport
+    .findAll(node => ids.includes(node.props.testID))
+    .map(node => node.props.testID);
+
+  expect([...new Set(order)]).toEqual(ids);
+});
+
 it('offers one recommendation button in expanded tablet landscape', () => {
   const { playMoreLikeThis } = require('@/services/moreOptionsService');
   require('@/store/offlineModeStore').offlineModeStore.setState({ offlineMode: false });

@@ -418,13 +418,9 @@ const PlaybackControls = memo(function PlaybackControls({
 
   return (
     <>
-      <View style={styles.controls}>
+      <View testID="tablet-portrait-transport" style={styles.controls}>
         <View style={styles.controlSideLeft}>
-          <ShuffleButton
-            onPress={handleShuffle}
-            disabled={shuffling || queueLength < 2}
-            size={28}
-          />
+          <RepeatButton />
         </View>
 
         <View style={styles.transportControls}>
@@ -476,7 +472,11 @@ const PlaybackControls = memo(function PlaybackControls({
         </View>
 
         <View style={styles.controlSideRight}>
-          <RepeatButton />
+          <ShuffleButton
+            onPress={handleShuffle}
+            disabled={shuffling || queueLength < 2}
+            size={28}
+          />
         </View>
       </View>
 

@@ -324,6 +324,28 @@ beforeEach(() => {
 });
 
 describe('PlayerPhonePortrait', () => {
+
+  it.each([
+    [false, 'player-controls'],
+    [true, 'landscape-transport'],
+  ] as const)(
+    'places Repeat before Shuffle in the transport row (landscape=%s)',
+    (landscape, transportId) => {
+      const screen = render(
+        <PlayerPhonePortrait landscape={landscape} />,
+      );
+
+      const transport = screen.getByTestId(transportId);
+      const ids = ['repeat-button', 'shuffle-button'];
+
+      const order = transport
+        .findAll(node => ids.includes(node.props.testID))
+        .map(node => node.props.testID);
+
+      expect([...new Set(order)]).toEqual(ids);
+    },
+  );
+
   it('renders progress, transport, then track information after the artwork', () => {
     const { getByTestId, UNSAFE_root } = render(<PlayerPhonePortrait />);
     const sectionIds = [

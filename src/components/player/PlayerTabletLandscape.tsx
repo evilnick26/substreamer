@@ -372,13 +372,9 @@ export function PlayerTabletLandscape({
               </View>
 
               {/* Transport controls */}
-              <View style={styles.controls}>
+              <View testID="tablet-landscape-transport" style={styles.controls}>
                 <View style={styles.controlSideLeft}>
-                  <ShuffleButton
-                    onPress={handleShuffle}
-                    disabled={shuffling || queue.length < 2}
-                    size={28}
-                  />
+                  <RepeatButton />
                 </View>
 
                 <View style={styles.transportControls}>
@@ -422,7 +418,11 @@ export function PlayerTabletLandscape({
                 </View>
 
                 <View style={styles.controlSideRight}>
-                  <RepeatButton />
+                  <ShuffleButton
+                    onPress={handleShuffle}
+                    disabled={shuffling || queue.length < 2}
+                    size={28}
+                  />
                 </View>
               </View>
 
