@@ -45,6 +45,7 @@ import {
   requestRadioInfiniteRefill,
 } from './radioInfiniteDispatcher';
 import { radioInfiniteSeedSession } from './radioInfiniteSeed';
+import type { RadioInfiniteProgressionStyle } from './radioInfinitePolicyDefinitions';
 import { logRadioInfinite } from './radioInfiniteLogger';
 import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
 import { syncProxyUpstreams } from './sslTrustService';
@@ -1417,6 +1418,21 @@ export async function applyRepeatMode(mode: RepeatModeSetting): Promise<void> {
     playbackSettingsStore.getState().repeatGeneration === generation
   ) {
     requestRadioInfiniteRefill();
+  }
+}
+
+/**
+ * Select a progression style from the dedicated Radio Infinite control (#99).
+ * Persist the preference before activation so the first refill uses it.
+ * When Radio is already active, leave playback and the Primary Seed untouched.
+ */
+export async function selectRadioInfiniteProgressionStyle(
+  style: RadioInfiniteProgressionStyle,
+): Promise<void> {
+  playbackSettingsStore.getState().setRadioProgressionStyle(style);
+
+  if (playbackSettingsStore.getState().repeatMode !== 'radio') {
+    await applyRepeatMode('radio');
   }
 }
 

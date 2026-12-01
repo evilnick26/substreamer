@@ -154,6 +154,7 @@ import {
   removeNonDownloadedTracks,
   cycleRepeatMode,
   applyRepeatMode,
+  selectRadioInfiniteProgressionStyle,
   applyPlaybackRate,
   shuffleQueue,
   canSkipToPrevious,
@@ -254,6 +255,8 @@ beforeEach(async () => {
     radioOfflineFallback: 'all',
     radioMinDuration: 90,
     radioMaxDuration: 480,
+    radioProgressionStyle: 'balanced',
+    radioPolicyOverrides: Object.freeze({}),
     playbackRate: 1,
     maxBitRate: null,
     streamFormat: 'raw',
@@ -852,6 +855,170 @@ describe('applyRepeatMode — explicit transitions (#99)', () => {
       (call: unknown[]) => call[0],
     )).toEqual(['off', 'queue']);
 
+    expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
+  });
+});
+
+describe('selectRadioInfiniteProgressionStyle (#99)', () => {
+  const { requestRadioInfiniteRefill } = require('../radioInfiniteDispatcher');
+  const { radioInfiniteSeedSession } = require('../radioInfiniteSeed');
+  const { persistRadioSeed } = require('../queuePersistenceService');
+  const { playerStore } = require('../../store/playerStore');
+
+  const styles = [
+    'spontaneous',
+    'adventurous',
+    'balanced',
+    'considered',
+    'user-defined',
+  ] as const;
+
+  it.each(styles)(
+    'selects %s and activates inactive Radio Infinite',
+    async (style) => {
+      const generation = playbackSettingsStore.getState().repeatGeneration;
+
+      await selectRadioInfiniteProgressionStyle(style);
+
+      expect(playbackSettingsStore.getState().radioProgressionStyle)
+        .toBe(style);
+      expect(playbackSettingsStore.getState().repeatMode).toBe('radio');
+      expect(playbackSettingsStore.getState().repeatGeneration)
+        .toBe(generation + 1);
+      expect(mockTP.setRepeatMode).toHaveBeenLastCalledWith('off');
+      expect(requestRadioInfiniteRefill).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['all', 'one'] as const)(
+    'activates Radio directly from Repeat %s',
+    async (mode) => {
+      playbackSettingsStore.getState().setRepeatMode(mode);
+
+      await selectRadioInfiniteProgressionStyle('considered');
+
+      expect(playbackSettingsStore.getState().repeatMode).toBe('radio');
+      expect(playbackSettingsStore.getState().radioProgressionStyle)
+        .toBe('considered');
+      expect(requestRadioInfiniteRefill).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('publishes the selected style before activation requests a refill', async () => {
+    (requestRadioInfiniteRefill as jest.Mock).mockImplementationOnce(() => {
+      expect(playbackSettingsStore.getState().radioProgressionStyle)
+        .toBe('spontaneous');
+      expect(playbackSettingsStore.getState().repeatMode).toBe('radio');
+    });
+
+    await selectRadioInfiniteProgressionStyle('spontaneous');
+
+    expect(requestRadioInfiniteRefill).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(styles)(
+    'selects %s while active without disturbing playback or the Primary',
+    async (style) => {
+      const queue = [
+        makeChild('first'),
+        makeChild('current'),
+        makeChild('tail'),
+      ];
+
+      await playTrack(queue[1], queue);
+
+      playerStore.getState.mockReturnValue({
+        ...defaultPlayerState(),
+        currentTrack: queue[1],
+        currentTrackIndex: 1,
+        queue,
+      });
+
+      await selectRadioInfiniteProgressionStyle('balanced');
+
+      const seedGeneration =
+        radioInfiniteSeedSession.getSnapshot().generation;
+
+      radioInfiniteSeedSession.completeRefill(
+        seedGeneration,
+        ['recommendation'],
+      );
+
+      const previousSeed = radioInfiniteSeedSession.getSnapshot();
+      const previousGeneration =
+        playbackSettingsStore.getState().repeatGeneration;
+
+      expect(previousSeed.seed.primarySeedId).toBe('current');
+
+      jest.clearAllMocks();
+
+      await selectRadioInfiniteProgressionStyle(style);
+
+      expect(playbackSettingsStore.getState().radioProgressionStyle)
+        .toBe(style);
+      expect(playbackSettingsStore.getState().repeatMode).toBe('radio');
+      expect(playbackSettingsStore.getState().repeatGeneration)
+        .toBe(previousGeneration);
+
+      expect(radioInfiniteSeedSession.getSnapshot())
+        .toEqual(previousSeed);
+
+      expect(persistRadioSeed).not.toHaveBeenCalled();
+      expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
+      expect(mockTP.setRepeatMode).not.toHaveBeenCalled();
+      expect(mockTP.setQueue).not.toHaveBeenCalled();
+      expect(mockTP.clearQueue).not.toHaveBeenCalled();
+      expect(mockTP.play).not.toHaveBeenCalled();
+      expect(mockTP.pause).not.toHaveBeenCalled();
+      expect(mockTP.seekTo).not.toHaveBeenCalled();
+      expect(mockSetQueue).not.toHaveBeenCalled();
+      expect(mockSetCurrentTrack).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['all', 'queue'],
+    ['off', 'off'],
+  ] as const)(
+    'retains the selected style when offline fallback is %s',
+    async (fallback, nativeMode) => {
+      playbackSettingsStore.getState().setRadioOfflineFallback(fallback);
+      mockSetOfflineMode(true);
+
+      await selectRadioInfiniteProgressionStyle('adventurous');
+
+      expect(playbackSettingsStore.getState().radioProgressionStyle)
+        .toBe('adventurous');
+      expect(playbackSettingsStore.getState().repeatMode).toBe(fallback);
+      expect(mockTP.setRepeatMode).toHaveBeenLastCalledWith(nativeMode);
+      expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
+      expect(radioInfiniteSeedSession.getSnapshot().seed).toBeNull();
+    },
+  );
+
+  it('retains the chosen style after conventional Repeat deactivates Radio', async () => {
+    await selectRadioInfiniteProgressionStyle('considered');
+
+    await cycleRepeatMode();
+
+    expect(playbackSettingsStore.getState().repeatMode).toBe('off');
+    expect(playbackSettingsStore.getState().radioProgressionStyle)
+      .toBe('considered');
+  });
+
+  it('rejects an invalid style before changing playback', async () => {
+    const generation = playbackSettingsStore.getState().repeatGeneration;
+
+    await expect(
+      selectRadioInfiniteProgressionStyle('invalid' as any),
+    ).rejects.toThrow(RangeError);
+
+    expect(playbackSettingsStore.getState().radioProgressionStyle)
+      .toBe('balanced');
+    expect(playbackSettingsStore.getState().repeatMode).toBe('off');
+    expect(playbackSettingsStore.getState().repeatGeneration)
+      .toBe(generation);
+    expect(mockTP.setRepeatMode).not.toHaveBeenCalled();
     expect(requestRadioInfiniteRefill).not.toHaveBeenCalled();
   });
 });
