@@ -2,6 +2,10 @@ import Ionicons from '@react-native-vector-icons/ionicons/static';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import {
+  RADIO_INFINITE_STYLE_LABELS,
+  RADIO_INFINITE_PROGRESSION_STYLES,
+} from '../../constants/radioInfinitePresentation';
 import { useTheme } from '../../hooks/useTheme';
 import {
   RADIO_INFINITE_REFILL_POLICIES,
@@ -14,22 +18,6 @@ import { settingsStyles } from '../../styles/settingsStyles';
 import { DropdownRow } from './DropdownRow';
 import { IntegerStepperRow } from './IntegerStepperRow';
 import { SettingsSectionTitle } from './SettingsSectionTitle';
-
-const STYLE_LABELS = {
-  spontaneous: 'radioInfiniteStyleSpontaneous',
-  adventurous: 'radioInfiniteStyleAdventurous',
-  balanced: 'radioInfiniteStyleBalanced',
-  considered: 'radioInfiniteStyleConsidered',
-  'user-defined': 'radioInfiniteStyleUserDefined',
-} as const;
-
-const PROGRESSION_STYLES = [
-  'spontaneous',
-  'adventurous',
-  'balanced',
-  'considered',
-  'user-defined',
-] as const satisfies readonly RadioInfiniteProgressionStyle[];
 
 const PARAMETERS = [
   { key: 'target', label: 'radioInfiniteRefillTarget' },
@@ -60,9 +48,9 @@ export function RadioInfiniteProgressionCard() {
     (s) => s.resetRadioPolicyOverride,
   );
 
-  const options = PROGRESSION_STYLES.map((value) => ({
+  const options = RADIO_INFINITE_PROGRESSION_STYLES.map((value) => ({
     value,
-    label: t(STYLE_LABELS[value]),
+    label: t(RADIO_INFINITE_STYLE_LABELS[value]),
   }));
 
   function stepParameter(
@@ -162,7 +150,7 @@ export function RadioInfiniteProgressionCard() {
             ]}
           >
             {t('radioInfiniteResetStyle', {
-              style: t(STYLE_LABELS[style]),
+              style: t(RADIO_INFINITE_STYLE_LABELS[style]),
             })}
           </Text>
         </Pressable>
