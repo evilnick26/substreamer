@@ -12,6 +12,17 @@ jest.mock('../../components/CachedImage', () => ({ CachedImage: (props: object) 
   return <Image testID="cover" {...props} />;
 } }));
 
+jest.mock('../../components/MarqueeText', () => {
+  const { Text } = require('react-native');
+  return {
+    MarqueeText: ({ children, style }: any) => (
+      <Text testID="release-title" style={style} numberOfLines={1}>
+        {children}
+      </Text>
+    ),
+  };
+});
+
 jest.mock('../../components/ResumeBookmarksSection', () => ({
   ResumeBookmarksSection: () => {
     const { Text } = require('react-native');
@@ -25,7 +36,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 
 import { layoutPreferencesStore } from '../../store/layoutPreferencesStore';
 import { HomeScreen } from '../sanctifi-home';
-import { albumListsStore } from '../../store/albumListsStore';
+import { albumListsStore, hydrateAlbumListsFromDb } from '../../store/albumListsStore';
 import { offlineModeStore } from '../../store/offlineModeStore';
 import { connectivityStore } from '../../store/connectivityStore';
 import { getRecentlyAddedAlbums } from '../../services/subsonicService';
@@ -47,7 +58,7 @@ beforeEach(async () => {
   mockInsets.top = 24;
   mockInsets.left = 0;
   mockInsets.right = 0;
-  layoutPreferencesStore.setState({ dateFormat: 'yyyy/mm/dd' });
+  layoutPreferencesStore.setState({ dateFormat: 'yyyy/mm/dd', showAlbumVersion: true });
   offlineModeStore.setState({ offlineMode: false });
   connectivityStore.setState({ hasConnection: true });
   albumListsStore.setState({ recentlyAdded: [] });
@@ -305,4 +316,54 @@ test.each(['light', 'dark'])('logo uses the safe viewport and leaves the %s them
   const logoStyle = StyleSheet.flatten(view.getByLabelText('sancti.fi / Radio Infinite').props.style);
   expect(logoStyle.backgroundColor).toBeUndefined();
   expect(logoStyle.tintColor).toBeUndefined();
+});
+
+
+test('displays Version after the release title without adding Year', async () => {
+  fetchAlbums.mockResolvedValue([
+    { ...album('versioned'), year: 2009, version: '10th Anniversary Edition' },
+  ]);
+  const view = render(<HomeScreen />);
+  await view.findByText('Title versioned 10th Anniversary Edition');
+  expect(view.getByTestId('release-title')).toHaveTextContent(
+    /^Title versioned 10th Anniversary Edition$/
+  );
+  expect(view.getByText('Album artist versioned')).toBeTruthy();
+  expect(view.queryByText(/2009/)).toBeNull();
+});
+
+test('trims Version and ignores blank Versions', async () => {
+  fetchAlbums.mockResolvedValue([
+    { ...album('trimmed'), version: '  Deluxe Edition  ' },
+    { ...album('blank'), version: '   ' },
+    album('standard'),
+  ]);
+  const view = render(<HomeScreen />);
+  await view.findByText('Title trimmed Deluxe Edition');
+  expect(view.getAllByTestId('release-title')[0]).toHaveTextContent(
+    /^Title trimmed Deluxe Edition$/
+  );
+  expect(view.getByText('Title blank')).toBeTruthy();
+  expect(view.getByText('Title standard')).toBeTruthy();
+});
+
+test('preserves Version through SQL hydration and offline rendering', async () => {
+  fetchAlbums.mockResolvedValue([
+    { ...album('cached-version'), version: 'Deluxe Edition' },
+  ]);
+  expect(await albumListsStore.getState().refreshRecentlyAdded(20)).toBe(true);
+
+  albumListsStore.setState({ recentlyAdded: [] });
+  await hydrateAlbumListsFromDb();
+
+  expect(albumListsStore.getState().recentlyAdded[0].version).toBe('Deluxe Edition');
+
+  offlineModeStore.setState({ offlineMode: true });
+  fetchAlbums.mockClear();
+
+  const view = render(<HomeScreen />);
+  expect(view.getByTestId('release-title')).toHaveTextContent(
+    /^Title cached-version Deluxe Edition$/
+  );
+  expect(fetchAlbums).not.toHaveBeenCalled();
 });

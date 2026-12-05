@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { CachedImage } from './CachedImage';
+import { MarqueeText } from './MarqueeText';
 import { RowMetaLine } from './RowMetaLine';
 import { SwipeableRow, type SwipeAction } from './SwipeableRow';
 import { useDownloadStatus } from '../hooks/useDownloadStatus';
@@ -99,25 +100,24 @@ export const AlbumRow = memo(function AlbumRow({
       <View style={styles.row}>
         <CachedImage coverArtId={album.coverArt} size={COVER_SIZE} style={styles.cover} resizeMode="cover" />
         <View style={styles.text}>
-          <View style={styles.titleRow}>
-            <Text
-              style={[styles.albumName, { color: colors.textPrimary }]}
-              numberOfLines={1}
-            >
-              {album.name}
-            </Text>
+          <MarqueeText style={[styles.albumName, { color: colors.textPrimary }]}>
+            {album.name}
             {album.year != null && album.year > 0 && (
-              <Text style={[styles.year, { color: colors.textSecondary }]}>
-                ({album.year})
+              <Text style={[styles.releaseMeta, { color: colors.textSecondary }]}>
+                {` (${album.year})`}
               </Text>
             )}
-          </View>
+            {showAlbumVersion && album.version?.trim() ? (
+              <Text style={[styles.releaseMeta, { color: colors.textSecondary }]}>
+                {` ${album.version.trim()}`}
+              </Text>
+            ) : null}
+          </MarqueeText>
           <Text
             style={[styles.artistName, { color: colors.textSecondary }]}
             numberOfLines={1}
           >
             {album.artist ?? t('unknownArtist')}
-            {showAlbumVersion && album.version?.trim() ? ` - ${album.version.trim()}` : ''}
           </Text>
           <View style={styles.meta}>
             <RowMetaLine
@@ -166,18 +166,13 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 12,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
   albumName: {
     fontSize: 16,
     fontWeight: '600',
-    flexShrink: 1,
   },
-  year: {
+  releaseMeta: {
     fontSize: 14,
-    marginLeft: 6,
+    fontWeight: '400',
   },
   artistName: {
     fontSize: 14,

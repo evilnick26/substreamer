@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { CachedImage } from '../components/CachedImage';
+import { MarqueeText } from '../components/MarqueeText';
 import { EmptyState } from '../components/EmptyState';
 import { ResumeBookmarksSection } from '../components/ResumeBookmarksSection';
 import { useTheme } from '../hooks/useTheme';
@@ -27,6 +28,7 @@ export function HomeScreen() {
   const albums = albumListsStore((s) => s.recentlyAdded);
   const insets = useSafeAreaInsets();
   const dateFormat = layoutPreferencesStore((s) => s.dateFormat);
+  const showAlbumVersion = layoutPreferencesStore((s) => s.showAlbumVersion);
   const [logoWidth, setLogoWidth] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [retry, setRetry] = useState(0);
@@ -145,7 +147,18 @@ export function HomeScreen() {
                 <Text numberOfLines={1} style={[styles.artist, { color: colors.textSecondary }]}>
                   {album.artist ?? t('unknownArtist')}
                 </Text>
-                <Text numberOfLines={1} style={[styles.title, { color: colors.textPrimary }]}>{album.name}</Text>
+                <View style={styles.titleContainer}>
+                  <MarqueeText style={[styles.title, { color: colors.textPrimary }]}>
+                    {showAlbumVersion && album.version?.trim() ? (
+                      <>
+                        {album.name}
+                        <Text style={[styles.releaseMeta, { color: colors.textSecondary }]}>
+                          {` ${album.version.trim()}`}
+                        </Text>
+                      </>
+                    ) : album.name}
+                  </MarqueeText>
+                </View>
               </View>
             </Pressable>
           ))}
@@ -166,5 +179,7 @@ const styles = StyleSheet.create({
   cover: { width: 48, height: 48, borderRadius: 6 },
   text: { flex: 1, marginLeft: 12 },
   artist: { fontSize: 14 },
-  title: { fontSize: 16, fontWeight: '600', marginTop: 2 },
+  titleContainer: { marginTop: 2 },
+  title: { fontSize: 16, fontWeight: '600' },
+  releaseMeta: { fontSize: 14, fontWeight: '400' },
 });

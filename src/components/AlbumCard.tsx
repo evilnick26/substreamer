@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { CachedImage } from './CachedImage';
+import { MarqueeText } from './MarqueeText';
 import { DownloadedIcon } from './DownloadedIcon';
 import { LongPressable } from './LongPressable';
 import { CompactRatingBadge } from './StarRating';
@@ -14,6 +15,7 @@ import { useRating } from '../hooks/useRating';
 import { useTheme } from '../hooks/useTheme';
 import { type AlbumID3 } from '../services/subsonicService';
 import { moreOptionsStore } from '../store/moreOptionsStore';
+import { layoutPreferencesStore } from '../store/layoutPreferencesStore';
 
 const COVER_SIZE = 300;
 
@@ -32,6 +34,7 @@ export const AlbumCard = memo(function AlbumCard({
   const downloaded = downloadStatus === 'complete';
   const partial = downloadStatus === 'partial';
   const rating = useRating(album.id, album.userRating);
+  const showAlbumVersion = layoutPreferencesStore((s) => s.showAlbumVersion);
 
   const onPress = useCallback(() => {
     router.push(`/album/${album.id}`);
@@ -64,12 +67,16 @@ export const AlbumCard = memo(function AlbumCard({
             </View>
           )}
         </View>
-        <Text
-          style={[styles.albumName, { color: colors.textPrimary }]}
-          numberOfLines={1}
-        >
-          {album.name}
-        </Text>
+        <View style={styles.titleContainer}>
+          <MarqueeText style={[styles.albumName, { color: colors.textPrimary }]}>
+            {album.name}
+            {showAlbumVersion && album.version?.trim() ? (
+              <Text style={[styles.releaseMeta, { color: colors.textSecondary }]}>
+                {` ${album.version.trim()}`}
+              </Text>
+            ) : null}
+          </MarqueeText>
+        </View>
         <Text
           style={[styles.artistName, { color: colors.textSecondary }]}
           numberOfLines={1}
@@ -102,10 +109,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 4,
   },
+  titleContainer: {
+    marginTop: 8,
+  },
   albumName: {
     fontSize: 14,
     fontWeight: '600',
-    marginTop: 8,
+  },
+  releaseMeta: {
+    fontSize: 12,
+    fontWeight: '400',
   },
   artistName: {
     fontSize: 12,

@@ -37,6 +37,17 @@ jest.mock('../../services/moreOptionsService', () => ({
   toggleStar: jest.fn(),
 }));
 
+jest.mock('../MarqueeText', () => {
+  const { Text } = require('react-native');
+  return {
+    MarqueeText: ({ children, style }: any) => (
+      <Text testID="release-title" style={style} numberOfLines={1}>
+        {children}
+      </Text>
+    ),
+  };
+});
+
 jest.mock('../CachedImage', () => {
   const { View } = require('react-native');
   return { CachedImage: () => <View /> };
@@ -202,63 +213,90 @@ describe('AlbumRow', () => {
     expect(show).toHaveBeenCalledWith({ type: 'album', item: album });
   });
 
-  it('displays album version after artist with a hyphen', () => {
+  it('displays album version after the title and year', () => {
     const withVersion = {
       ...album,
       artist: 'The Beautiful South',
+      year: 2024,
       version: 'Special Edition',
     } as AlbumID3;
-    const { getByText } = render(<AlbumRow album={withVersion} />);
-    expect(getByText('The Beautiful South - Special Edition')).toBeTruthy();
-  });
-
-  it('hides album version without hiding the artist when the preference is off', () => {
-    layoutPreferencesStore.getState().setShowAlbumVersion(false);
-    const withVersion = {
-      ...album,
-      artist: 'The Beautiful South',
-      version: 'Special Edition',
-    } as AlbumID3;
-    const { getByText, queryByText } = render(<AlbumRow album={withVersion} />);
+    const { getByTestId, getByText, queryByText } = render(
+      <AlbumRow album={withVersion} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent(
+      'Test Album (2024) Special Edition'
+    );
     expect(getByText('The Beautiful South')).toBeTruthy();
     expect(queryByText('The Beautiful South - Special Edition')).toBeNull();
+  });
+
+  it('displays version after the title when year is absent', () => {
+    const { getByTestId } = render(
+      <AlbumRow album={{ ...album, version: 'Special Edition' }} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent(
+      'Test Album Special Edition'
+    );
+  });
+
+  it('hides album version when the preference is off', () => {
+    layoutPreferencesStore.getState().setShowAlbumVersion(false);
+    const { getByTestId, getByText, queryByText } = render(
+      <AlbumRow album={{
+        ...album,
+        artist: 'The Beautiful South',
+        year: 2024,
+        version: 'Special Edition',
+      }} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent('Test Album (2024)');
+    expect(queryByText(/Special Edition/)).toBeNull();
+    expect(getByText('The Beautiful South')).toBeTruthy();
   });
 
   it('updates album version visibility when the shared preference changes', () => {
-    const withVersion = {
-      ...album,
-      artist: 'The Beautiful South',
-      version: 'Special Edition',
-    } as AlbumID3;
-    const { getByText, queryByText } = render(<AlbumRow album={withVersion} />);
-    expect(getByText('The Beautiful South - Special Edition')).toBeTruthy();
+    const { getByTestId, queryByText } = render(
+      <AlbumRow album={{ ...album, version: 'Special Edition' }} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent(
+      'Test Album Special Edition'
+    );
     act(() => layoutPreferencesStore.getState().setShowAlbumVersion(false));
-    expect(getByText('The Beautiful South')).toBeTruthy();
-    expect(queryByText('The Beautiful South - Special Edition')).toBeNull();
+    expect(queryByText(/Special Edition/)).toBeNull();
     act(() => layoutPreferencesStore.getState().setShowAlbumVersion(true));
-    expect(getByText('The Beautiful South - Special Edition')).toBeTruthy();
+    expect(getByTestId('release-title')).toHaveTextContent(
+      'Test Album Special Edition'
+    );
   });
 
-  it('does not append a separator when album version is absent', () => {
-    const noVersion = { ...album, artist: 'The Beautiful South' } as AlbumID3;
-    const { getByText } = render(<AlbumRow album={noVersion} />);
-    expect(getByText('The Beautiful South')).toBeTruthy();
+  it('renders the original title when version is absent', () => {
+    const { getByTestId } = render(<AlbumRow album={album} />);
+    expect(getByTestId('release-title')).toHaveTextContent(/^Test Album$/);
   });
 
   it('ignores whitespace-only album versions', () => {
-    const blankVersion = {
-      ...album,
-      artist: 'The Beautiful South',
-      version: '   ',
-    } as AlbumID3;
-    const { getByText } = render(<AlbumRow album={blankVersion} />);
-    expect(getByText('The Beautiful South')).toBeTruthy();
+    const { getByTestId } = render(
+      <AlbumRow album={{ ...album, version: '   ' }} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent(/^Test Album$/);
+  });
+
+  it('trims surrounding whitespace from version', () => {
+    const { getByTestId } = render(
+      <AlbumRow album={{ ...album, version: '  Special Edition  ' }} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent(
+      /^Test Album Special Edition$/
+    );
   });
 
   it('renders year when album.year is set', () => {
-    const withYear = { ...album, year: 2024 } as AlbumID3;
-    const { getByText } = render(<AlbumRow album={withYear} />);
-    expect(getByText('(2024)')).toBeTruthy();
+    const { getByTestId } = render(
+      <AlbumRow album={{ ...album, year: 2024 }} />
+    );
+    expect(getByTestId('release-title')).toHaveTextContent(
+      /^Test Album \(2024\)$/
+    );
   });
 
   it('uses unknownArtist fallback when artist is missing', () => {
