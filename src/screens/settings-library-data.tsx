@@ -5,10 +5,7 @@ import { ScrollView } from 'react-native';
 import { BottomChrome } from '../components/BottomChrome';
 import { GradientBackground } from '../components/GradientBackground';
 import { BackupRestoreCard } from '../components/settings/BackupRestoreCard';
-import { CachedLyricsCard } from '../components/settings/CachedLyricsCard';
 import { LibrarySyncCard } from '../components/settings/LibrarySyncCard';
-import { ListeningHistoryCard } from '../components/settings/ListeningHistoryCard';
-import { MetadataCorrectionsCard } from '../components/settings/MetadataCorrectionsCard';
 import { SharesCard } from '../components/settings/SharesCard';
 import { settingsStyles } from '../styles/settingsStyles';
 
@@ -23,9 +20,7 @@ export function SettingsLibraryDataScreen() {
         showsVerticalScrollIndicator={false}
       >
         <LibrarySyncCard />
-        <ListeningHistoryCard />
-        <MetadataCorrectionsCard />
-        <CachedLyricsCard />
+        {/* sancti.fi #084: Listening History hidden pending #111. */}
         <BackupRestoreCard />
         <SharesCard />
       </ScrollView>

@@ -34,6 +34,9 @@ import { SettingsSectionTitle } from './SettingsSectionTitle';
 
 const CONCURRENT_OPTIONS: MaxConcurrentDownloads[] = [1, 3, 5];
 
+// sancti.fi #084: retain full-library download functionality.
+const SHOW_DOWNLOAD_FULL_LIBRARY = false;
+
 export function DownloadedMusicCard() {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -273,7 +276,7 @@ export function DownloadedMusicCard() {
                 </Pressable>
               </View>
             </>
-          ) : (
+          ) : SHOW_DOWNLOAD_FULL_LIBRARY ? (
             <View style={settingsStyles.actionRow}>
               <Pressable
                 onPress={handleDownloadFullLibrary}
@@ -290,7 +293,7 @@ export function DownloadedMusicCard() {
                 </Text>
               </Pressable>
             </View>
-          )}
+          ) : null}
         </View>
       </View>
 

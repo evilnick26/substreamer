@@ -90,61 +90,62 @@ export function RadioInfiniteCard() {
     maxDuration === DEFAULT_RADIO_MAX_DURATION;
 
   return (
-    <View style={settingsStyles.section}>
-      <SettingsSectionTitle>{t('radioInfiniteSettings')}</SettingsSectionTitle>
-      <Text style={[styles.hint, { color: colors.textSecondary }]}>
-        {t('radioInfiniteOfflineFallbackLabel')}
-      </Text>
-      <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
-        <DropdownRow
-          label={t('radioInfiniteFallbackDropdownLabel')}
-          value={fallback}
-          options={options}
-          onChange={onChange}
-          isLast
-        />
-      </View>
+    <>
+      <View style={settingsStyles.section}>
+        <SettingsSectionTitle>{t('radioInfiniteOfflineBehaviour')}</SettingsSectionTitle>
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>
+          {t('radioInfiniteOfflineFallbackLabel')}
+        </Text>
+        <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
+          <DropdownRow
+            label={t('radioInfiniteFallbackDropdownLabel')}
+            value={fallback}
+            options={options}
+            onChange={onChange}
+            isLast
+          />
+        </View>
 
-      <Text style={[
-        styles.hint,
-        styles.durationHint,
-        { color: colors.textSecondary },
-      ]}>
-        {t('radioInfiniteDurationHint')}
-      </Text>
-      <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
-        <DropdownRow
-          label={t('radioInfiniteMinDuration')}
-          value={minDuration}
-          options={minOptions}
-          onChange={setMinDuration}
-        />
-        <DropdownRow
-          label={t('radioInfiniteMaxDuration')}
-          value={maxDuration}
-          options={maxOptions}
-          onChange={setMaxDuration}
-          isLast
-        />
       </View>
+      <View style={settingsStyles.section}>
+        <SettingsSectionTitle>{t('radioInfiniteTrackDuration')}</SettingsSectionTitle>
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>
+          {t('radioInfiniteDurationHint')}
+        </Text>
+        <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
+          <DropdownRow
+            label={t('radioInfiniteMinDuration')}
+            value={minDuration}
+            options={minOptions}
+            onChange={setMinDuration}
+          />
+          <DropdownRow
+            label={t('radioInfiniteMaxDuration')}
+            value={maxDuration}
+            options={maxOptions}
+            onChange={setMaxDuration}
+            isLast
+          />
+        </View>
 
-      {!durationsAreDefault && (
-        <Pressable
-          onPress={resetDurationLimits}
-          accessibilityRole="button"
-          style={({ pressed }) => [
-            styles.reset,
-            { borderColor: colors.border },
-            pressed && settingsStyles.pressed,
-          ]}
-        >
-          <Ionicons name="refresh-outline" size={16} color={colors.textPrimary} />
-          <Text style={[styles.resetText, { color: colors.textPrimary }]}>
-            {t('radioInfiniteResetDurations')}
-          </Text>
-        </Pressable>
-      )}
-    </View>
+        {!durationsAreDefault && (
+          <Pressable
+            onPress={resetDurationLimits}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              styles.reset,
+              { borderColor: colors.border },
+              pressed && settingsStyles.pressed,
+            ]}
+          >
+            <Ionicons name="refresh-outline" size={16} color={colors.textPrimary} />
+            <Text style={[styles.resetText, { color: colors.textPrimary }]}>
+              {t('radioInfiniteResetDurations')}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    </>
   );
 }
 
@@ -154,9 +155,6 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginBottom: 10,
     marginHorizontal: 4,
-  },
-  durationHint: {
-    marginTop: 14,
   },
   reset: {
     flexDirection: 'row',

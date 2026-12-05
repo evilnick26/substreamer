@@ -99,7 +99,9 @@ describe('Dedicated Radio Infinite Settings (#99)', () => {
   it('renders the existing RI preferences on the dedicated screen', () => {
     render(<SettingsRadioInfiniteScreen />);
 
-    expect(screen.getByText('Radio Infinite')).toBeTruthy();
+    expect(screen.getByText('Offline Behaviour')).toBeTruthy();
+    expect(screen.getByText('Track Duration')).toBeTruthy();
+    expect(screen.queryByText('Radio Infinite')).toBeNull();
     expect(screen.getByText('Repeat All')).toBeTruthy();
     expect(screen.getByText('1:30')).toBeTruthy();
     expect(screen.getByText('8:00')).toBeTruthy();
@@ -147,6 +149,8 @@ describe('Dedicated Radio Infinite Settings (#99)', () => {
     render(<SettingsPlaybackScreen />);
 
     expect(screen.queryByText('Radio Infinite')).toBeNull();
+    expect(screen.queryByText('Offline Behaviour')).toBeNull();
+    expect(screen.queryByText('Track Duration')).toBeNull();
     expect(screen.queryByText('Repeat All')).toBeNull();
   });
 

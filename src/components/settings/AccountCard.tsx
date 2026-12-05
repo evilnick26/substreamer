@@ -25,6 +25,9 @@ import { SettingsSectionTitle } from './SettingsSectionTitle';
 /** Minimum time the logout overlay stays up before the move to login. */
 const LOGOUT_OVERLAY_MIN_MS = 2000;
 
+// sancti.fi #084: retain legacy authentication functionality.
+const SHOW_LEGACY_AUTH_CONTROL = false;
+
 export function AccountCard() {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -147,22 +150,24 @@ export function AccountCard() {
               ) : null}
             </View>
           </View>
-          <View style={[styles.fieldRow, { borderBottomColor: colors.border }]}>
-            <View style={styles.legacyLabelWrap}>
-              <Text style={[styles.fieldLabel, { color: colors.textPrimary }]}>{t('legacyAuthentication')}</Text>
-              <Text style={[styles.legacyHint, { color: colors.textSecondary }]}>
-                {t('legacyAuthenticationHint')}
-              </Text>
+          {SHOW_LEGACY_AUTH_CONTROL && (
+            <View style={[styles.fieldRow, { borderBottomColor: colors.border }]}>
+              <View style={styles.legacyLabelWrap}>
+                <Text style={[styles.fieldLabel, { color: colors.textPrimary }]}>{t('legacyAuthentication')}</Text>
+                <Text style={[styles.legacyHint, { color: colors.textSecondary }]}>
+                  {t('legacyAuthenticationHint')}
+                </Text>
+              </View>
+              <View style={styles.legacyRight}>
+                {verifyingLegacyAuth ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
+                <Switch
+                  value={pendingLegacyAuth ?? legacyAuth}
+                  onValueChange={handleToggleLegacyAuth}
+                  disabled={verifyingLegacyAuth}
+                />
+              </View>
             </View>
-            <View style={styles.legacyRight}>
-              {verifyingLegacyAuth ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
-              <Switch
-                value={pendingLegacyAuth ?? legacyAuth}
-                onValueChange={handleToggleLegacyAuth}
-                disabled={verifyingLegacyAuth}
-              />
-            </View>
-          </View>
+          )}
           <View style={[styles.fieldRow, { borderBottomColor: colors.border }]}>
             <Text style={[styles.fieldLabel, { color: colors.textPrimary }]}>{t('adminRole')}</Text>
             <Text style={[styles.fieldValue, { color: colors.textSecondary }]}>

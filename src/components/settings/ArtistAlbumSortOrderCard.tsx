@@ -31,25 +31,32 @@ export function ArtistAlbumSortOrderCard() {
   );
 
   return (
-    <View style={settingsStyles.section}>
-      <SettingsSectionTitle>{t('artistAlbumSortOrder')}</SettingsSectionTitle>
-      <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
-        <DropdownRow value={value} options={options} onChange={setValue} />
-        <View style={{ paddingHorizontal: 16 }}>
-          <SettingsRow
-            label={t('groupArtistReleasesByType')}
-            isLast
-            right={
-              <Switch
-                accessibilityLabel={t('groupArtistReleasesByType')}
-                value={grouped}
-                onValueChange={setGrouped}
-                trackColor={{ false: colors.border, true: colors.primary }}
-              />
-            }
-          />
+    <>
+      <View style={settingsStyles.section}>
+        <SettingsSectionTitle>{t('artistAlbumSortOrder')}</SettingsSectionTitle>
+        <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
+          <DropdownRow value={value} options={options} onChange={setValue} isLast />
         </View>
       </View>
-    </View>
+      <View style={settingsStyles.section}>
+        <SettingsSectionTitle>{t('groupArtistReleasesByType')}</SettingsSectionTitle>
+        <View style={[settingsStyles.card, { backgroundColor: colors.card }]}>
+          <View style={{ paddingHorizontal: 16 }}>
+            <SettingsRow
+              label={t('groupArtistReleasesByType')}
+              isLast
+              right={
+                <Switch
+                  accessibilityLabel={t('groupArtistReleasesByType')}
+                  value={grouped}
+                  onValueChange={setGrouped}
+                  trackColor={{ false: colors.border, true: colors.primary }}
+                />
+              }
+            />
+          </View>
+        </View>
+      </View>
+    </>
   );
 }

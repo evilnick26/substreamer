@@ -56,6 +56,31 @@ export interface LayoutPreferencesState {
 
 const PERSIST_KEY = 'substreamer-layout-preferences';
 
+/**
+ * v1 — sancti.fi #084: adopt year/month/day dates and per-track
+ * artwork for existing installations. Preserve all other preferences.
+ * Subsequent versions retain their saved values.
+ */
+export function migrateLayoutPreferences(
+  persisted: unknown,
+  version: number,
+): Partial<LayoutPreferencesState> {
+  const saved =
+    persisted && typeof persisted === 'object' && !Array.isArray(persisted)
+      ? persisted as Partial<LayoutPreferencesState>
+      : {};
+
+  if (version === 0 || version === undefined) {
+    return {
+      ...saved,
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    };
+  }
+
+  return saved;
+}
+
 // Seed the flash-critical NPS preference before async store hydration finishes.
 function initialSyncedLyricsPreference(): boolean {
   try {
@@ -86,7 +111,7 @@ export const layoutPreferencesStore = create<LayoutPreferencesState>()(
       artistAlbumSortOrder: 'newest',
       groupArtistReleasesByType: true,
       dateFormat: 'yyyy/mm/dd',
-      songCoverArtMode: 'album',
+      songCoverArtMode: 'perTrack',
       showAlbumVersion: true,
       listLength: 20,
       includePartialInDownloadedFilter: false,
@@ -111,6 +136,8 @@ export const layoutPreferencesStore = create<LayoutPreferencesState>()(
     }),
     {
       name: PERSIST_KEY,
+      version: 1,
+      migrate: migrateLayoutPreferences,
       storage: createJSONStorage(() => kvStorage),
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Partial<LayoutPreferencesState>;

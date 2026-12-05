@@ -303,24 +303,8 @@ export function LibrarySyncCard() {
           </View>
         )}
 
-        <View style={[styles.legacyRow, { borderTopColor: colors.border }]}>
-          <View style={styles.legacyLabelWrap}>
-            <Text style={[settingsStyles.infoLabel, { color: colors.textPrimary }]}>
-              {t('legacySync')}
-            </Text>
-            <Text style={[styles.legacyHint, { color: colors.textSecondary }]}>
-              {t('legacySyncHint')}
-            </Text>
-          </View>
-          <Switch
-            value={forceLegacySync}
-            onValueChange={handleToggleLegacySync}
-            disabled={isSyncing || isPaused || reconciliationActive}
-          />
-        </View>
-
-        <View style={settingsStyles.actionRow}>
-          {showSync && (
+        {showSync && (
+          <View style={settingsStyles.actionRow}>
             <Pressable
               onPress={handleForceResync}
               disabled={syncBlocked}
@@ -334,12 +318,33 @@ export function LibrarySyncCard() {
               <Ionicons name="refresh-circle-outline" size={18} color="#fff" />
               <Text style={[settingsStyles.actionRowButtonText, { color: '#fff' }]}>{t('syncLibrary')}</Text>
             </Pressable>
-          )}
-          {isSyncing && secondaryButton(handlePause, 'pause-circle-outline', t('pauseSync'), 'pause')}
-          {isPaused && secondaryButton(handleResume, 'play-circle-outline', t('resumeSync'), 'resume')}
-          {(isSyncing || isPaused) &&
-            secondaryButton(handleRestart, 'refresh-circle-outline', t('restartSync'), 'restart')}
+          </View>
+        )}
+
+        <View style={[styles.legacyRow, { borderTopColor: colors.border }]}>
+          <View style={styles.legacyLabelWrap}>
+            <Text style={[settingsStyles.infoLabel, { color: colors.textPrimary }]}>
+              {t('legacySync')}
+            </Text>
+          </View>
+          <Switch
+            value={forceLegacySync}
+            onValueChange={handleToggleLegacySync}
+            disabled={isSyncing || isPaused || reconciliationActive}
+          />
         </View>
+        <Text style={[styles.legacyHint, { color: colors.textSecondary }]}>
+          {t('legacySyncHint')}
+        </Text>
+
+        {(isSyncing || isPaused) && (
+          <View style={settingsStyles.actionRow}>
+            {isSyncing && secondaryButton(handlePause, 'pause-circle-outline', t('pauseSync'), 'pause')}
+            {isPaused && secondaryButton(handleResume, 'play-circle-outline', t('resumeSync'), 'resume')}
+            {(isSyncing || isPaused) &&
+              secondaryButton(handleRestart, 'refresh-circle-outline', t('restartSync'), 'restart')}
+          </View>
+        )}
         {offlineMode && !reidDeferred && <OfflineNotice text={t('syncLibraryOfflineNotice')} />}
         <Text style={[settingsStyles.sectionHint, { color: colors.textSecondary }]}>
           {t('syncLibraryDescription')}

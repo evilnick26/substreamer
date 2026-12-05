@@ -20,15 +20,6 @@ jest.mock('../../../hooks/useThemedAlert', () => ({
   useThemedAlert: () => ({ alert: mockAlert, confirm: mockConfirm }),
 }));
 
-jest.mock('../../../db/repository/albums', () => ({
-  ...jest.requireActual('../../../db/repository/albums'),
-  countAlbums: jest.fn(),
-}));
-jest.mock('../../../db/repository/playlists', () => ({
-  ...jest.requireActual('../../../db/repository/playlists'),
-  countPlaylists: jest.fn(),
-}));
-
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -56,36 +47,94 @@ jest.mock('../../../services/fullLibraryDownloadService', () => ({
   enqueueFullLibraryDownload: jest.fn(),
 }));
 
+const mockClearQueuedDownloads = jest.fn();
 const mockRefreshCachedSongSizes = jest.fn(async () => 0);
 jest.mock('../../../services/musicCacheService', () => ({
-  clearQueuedDownloads: jest.fn(),
+  clearQueuedDownloads: () => mockClearQueuedDownloads(),
   refreshCachedSongSizes: () => mockRefreshCachedSongSizes(),
 }));
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { DownloadedMusicCard } from '../DownloadedMusicCard';
 import { connectivityStore } from '../../../store/connectivityStore';
 import { imageDownloadQueueStore } from '../../../store/imageDownloadQueueStore';
 import { offlineModeStore } from '../../../store/offlineModeStore';
 import { musicCacheStore } from '../../../store/musicCacheStore';
-import { countAlbums } from '../../../db/repository/albums';
-import { countPlaylists } from '../../../db/repository/playlists';
+import { fullLibraryDownloadStore } from '../../../store/fullLibraryDownloadStore';
 
-describe('full-library download confirmation terminology', () => {
-  it.each([[0, 0], [1, 2], [2, 1]])('pluralizes %i releases and %i playlists independently', async (albums, playlists) => {
+describe('DownloadedMusicCard full-library visibility (#084)', () => {
+  beforeEach(() => {
     mockConfirm.mockClear();
+    mockClearQueuedDownloads.mockClear();
     offlineModeStore.setState({ offlineMode: false });
     connectivityStore.setState({ isServerReachable: true });
     musicCacheStore.setState({ downloadQueue: [] });
-    jest.mocked(countAlbums).mockResolvedValue(albums);
-    jest.mocked(countPlaylists).mockResolvedValue(playlists);
-    render(<DownloadedMusicCard />);
-    fireEvent.press(screen.getByText('Download Full Library'));
-    await waitFor(() => expect(mockConfirm).toHaveBeenCalled());
-    expect(mockConfirm.mock.calls[0][0].message).toBe(
-      `This queues ${albums} ${albums === 1 ? 'release' : 'releases'} and ${playlists} ${playlists === 1 ? 'playlist' : 'playlists'} for download. It can take a while and use significant storage.`,
+    fullLibraryDownloadStore.setState(
+      fullLibraryDownloadStore.getInitialState(),
+      true,
     );
+  });
+
+  afterEach(() => {
+    fullLibraryDownloadStore.setState(
+      fullLibraryDownloadStore.getInitialState(),
+      true,
+    );
+  });
+
+  it('hides the full-library download action when idle and online', () => {
+    render(<DownloadedMusicCard />);
+
+    expect(screen.queryByText('Download Full Library')).toBeNull();
+    expect(screen.queryByText('Cancel')).toBeNull();
+    expect(screen.getByText('Refresh covers')).toBeTruthy();
+    expect(screen.getByText('Refresh downloads')).toBeTruthy();
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it('retains preparation and queueing progress for an active run', () => {
+    fullLibraryDownloadStore.getState().start();
+
+    const { rerender } = render(<DownloadedMusicCard />);
+
+    expect(screen.getByText('Preparing library…')).toBeTruthy();
+    expect(screen.getByText('Cancel')).toBeTruthy();
+
+    act(() => {
+      const store = fullLibraryDownloadStore.getState();
+      store.setTotals(10, 2);
+      store.setPhase('queueing');
+      store.incAlbum();
+    });
+
+    rerender(<DownloadedMusicCard />);
+
+    expect(screen.getByText('Adding releases… 1 / 10')).toBeTruthy();
+    expect(screen.getByText('Cancel')).toBeTruthy();
+    expect(screen.queryByText('Download Full Library')).toBeNull();
+
+    act(() => {
+      fullLibraryDownloadStore.setState({
+        albumsQueued: 10,
+        playlistsQueued: 1,
+      });
+    });
+
+    expect(screen.getByText('Adding playlists… 1 / 2')).toBeTruthy();
+  });
+
+  it('retains cancellation and queue clearing for an active run', () => {
+    fullLibraryDownloadStore.getState().start();
+
+    render(<DownloadedMusicCard />);
+
+    fireEvent.press(screen.getByText('Cancel'));
+
+    expect(fullLibraryDownloadStore.getState().active).toBe(false);
+    expect(mockClearQueuedDownloads).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Cancel')).toBeNull();
+    expect(screen.queryByText('Download Full Library')).toBeNull();
   });
 });
 

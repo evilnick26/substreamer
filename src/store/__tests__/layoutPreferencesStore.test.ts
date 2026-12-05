@@ -175,3 +175,141 @@ describe('artist release grouping persistence', () => {
     expect(reload().getState().groupArtistReleasesByType).toBe(true);
   });
 });
+
+
+describe('sancti.fi #084 preference defaults and migration', () => {
+  const key = 'substreamer-layout-preferences';
+
+  it('uses the agreed defaults for a fresh installation', async () => {
+    await kvStorage.removeItem(key);
+
+    let store!: typeof layoutPreferencesStore;
+    jest.isolateModules(() => {
+      store = require('../layoutPreferencesStore').layoutPreferencesStore;
+    });
+
+    expect(store.getInitialState()).toMatchObject({
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+      groupArtistReleasesByType: true,
+      showAlbumVersion: true,
+      displaySyncedLyricsInNps: true,
+    });
+
+    expect(store.getState()).toMatchObject({
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    });
+  });
+
+  it('migrates both legacy preferences and persists version 1', async () => {
+    await kvStorage.setItem(key, JSON.stringify({
+      version: 0,
+      state: {
+        dateFormat: 'yyyy/dd/mm',
+        songCoverArtMode: 'album',
+      },
+    }));
+
+    await layoutPreferencesStore.persist.rehydrate();
+
+    expect(layoutPreferencesStore.getState()).toMatchObject({
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    });
+
+    const saved = JSON.parse((await kvStorage.getItem(key))!);
+    expect(saved.version).toBe(1);
+    expect(saved.state).toMatchObject({
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    });
+  });
+
+  it('preserves unrelated user preferences during migration', async () => {
+    const preferences = {
+      albumLayout: 'grid',
+      artistLayout: 'grid',
+      albumSortOrder: 'title',
+      artistAlbumSortOrder: 'oldest',
+      groupArtistReleasesByType: false,
+      showAlbumVersion: false,
+      displaySyncedLyricsInNps: false,
+      listLength: 50,
+      includePartialInDownloadedFilter: true,
+      libraryOrder: ['artists', 'songs', 'albums', 'playlists'],
+    };
+
+    await kvStorage.setItem(key, JSON.stringify({
+      version: 0,
+      state: {
+        ...preferences,
+        dateFormat: 'yyyy/dd/mm',
+        songCoverArtMode: 'album',
+      },
+    }));
+
+    await layoutPreferencesStore.persist.rehydrate();
+
+    expect(layoutPreferencesStore.getState()).toMatchObject({
+      ...preferences,
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    });
+  });
+
+  it('supplies both defaults when older preferences omit them', async () => {
+    await kvStorage.setItem(key, JSON.stringify({
+      version: 0,
+      state: { albumLayout: 'grid' },
+    }));
+
+    await layoutPreferencesStore.persist.rehydrate();
+
+    expect(layoutPreferencesStore.getState()).toMatchObject({
+      albumLayout: 'grid',
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    });
+  });
+
+  it('does not repeat the migration after version 1 is persisted', async () => {
+    await kvStorage.setItem(key, JSON.stringify({
+      version: 0,
+      state: {
+        dateFormat: 'yyyy/dd/mm',
+        songCoverArtMode: 'album',
+      },
+    }));
+
+    await layoutPreferencesStore.persist.rehydrate();
+
+    layoutPreferencesStore.getState().setDateFormat('yyyy/dd/mm');
+    layoutPreferencesStore.getState().setSongCoverArtMode('album');
+
+    await layoutPreferencesStore.persist.rehydrate();
+
+    expect(layoutPreferencesStore.getState()).toMatchObject({
+      dateFormat: 'yyyy/dd/mm',
+      songCoverArtMode: 'album',
+    });
+
+    const saved = JSON.parse((await kvStorage.getItem(key))!);
+    expect(saved.version).toBe(1);
+  });
+
+  it('restores the agreed defaults using the global reset pattern', () => {
+    layoutPreferencesStore.getState().setDateFormat('yyyy/dd/mm');
+    layoutPreferencesStore.getState().setSongCoverArtMode('album');
+
+    layoutPreferencesStore.setState(
+      layoutPreferencesStore.getInitialState(),
+      true,
+    );
+
+    expect(layoutPreferencesStore.getState()).toMatchObject({
+      dateFormat: 'yyyy/mm/dd',
+      songCoverArtMode: 'perTrack',
+    });
+  });
+});

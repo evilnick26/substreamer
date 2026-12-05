@@ -89,6 +89,22 @@ describe('i18n', () => {
     expect(i18n.t('albumCount', { count: 3 })).toBe('3 releases');
   });
 
+  // sancti.fi #084: preserve confirmation terminology coverage
+  // independently of the deliberately hidden full-library action.
+  it.each([[0, 0], [1, 2], [2, 1]])(
+    'pluralizes %i releases and %i playlists independently',
+    (albums, playlists) => {
+      const message = i18n.t('downloadFullLibraryConfirmBody', {
+        albums: i18n.t('albumCount', { count: albums }),
+        playlists: i18n.t('playlistCount', { count: playlists }),
+      });
+
+      expect(message).toBe(
+        `This queues ${albums} ${albums === 1 ? 'release' : 'releases'} and ${playlists} ${playlists === 1 ? 'playlist' : 'playlists'} for download. It can take a while and use significant storage.`,
+      );
+    },
+  );
+
   it('returns the key itself for missing keys', () => {
     const missingKey = 'this.key.does.not.exist';
     const result = i18n.t(missingKey);
