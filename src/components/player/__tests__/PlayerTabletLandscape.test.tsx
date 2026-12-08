@@ -205,6 +205,8 @@ jest.mock('@/services/playerService', () => ({
   togglePlayPause: jest.fn(),
 }));
 
+const mockScrollToIndex = jest.fn().mockResolvedValue(undefined);
+
 jest.mock('@shopify/flash-list', () => {
   const React = require('react');
   const { View } = require('react-native');
@@ -215,8 +217,12 @@ jest.mock('@shopify/flash-list', () => {
         renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
         keyExtractor?: (item: unknown, index: number) => string;
       },
-      _ref: unknown,
+      ref: unknown,
     ) {
+      React.useImperativeHandle(ref, () => ({
+        scrollToIndex: mockScrollToIndex,
+      }));
+
       return (
         <View testID="flash-list">
           {data?.map((item: unknown, index: number) => (
@@ -389,4 +395,63 @@ it('offers one reactive Radio Infinite control in expanded tablet landscape', ()
 
   expect(view.getAllByLabelText('Radio Infinite inactive, Balanced')).toHaveLength(1);
   expect(selectRadioInfiniteProgressionStyle).not.toHaveBeenCalled();
+});
+
+
+describe('Tablet queue jump (#079)', () => {
+  beforeEach(() => {
+    mockScrollToIndex.mockClear();
+    tabletLayoutStore.setState({ playerExpanded: true });
+    playerStore.setState({
+      queue: [
+        MOCK_TRACK,
+        { ...MOCK_TRACK, id: 'track-2' },
+        MOCK_TRACK,
+      ],
+      currentTrack: MOCK_TRACK,
+      currentTrackIndex: 2,
+    });
+  });
+
+  it.each(['landscape', 'split view'])(
+    'jumps to the correct queue occurrence in %s',
+    async (presentation) => {
+      const { PlayerTabletSplitview } = require(
+        '@/components/player/PlayerTabletSplitview'
+      );
+
+      const view = render(
+        presentation === 'landscape'
+          ? <PlayerTabletLandscape
+              expandProgress={{ value: 1 } as SharedValue<number>}
+            />
+          : <PlayerTabletSplitview />
+      );
+
+      const before = playerStore.getState();
+
+      expect(mockScrollToIndex).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.press(
+          view.getByLabelText('Jump to now playing')
+        );
+      });
+
+      expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+      expect(mockScrollToIndex).toHaveBeenCalledWith({
+        index: 2,
+        animated: true,
+        viewPosition: 0.5,
+      });
+
+      const after = playerStore.getState();
+
+      expect(after.queue).toBe(before.queue);
+      expect(after.currentTrack).toBe(before.currentTrack);
+      expect(after.currentTrackIndex).toBe(before.currentTrackIndex);
+      expect(after.playbackState).toBe(before.playbackState);
+      expect(after.position).toBe(before.position);
+    }
+  );
 });

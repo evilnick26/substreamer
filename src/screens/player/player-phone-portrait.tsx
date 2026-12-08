@@ -1,3 +1,4 @@
+import { useQueueJump } from '@/hooks/useQueueJump';
 import { layoutPreferencesStore } from '../../store/layoutPreferencesStore';
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { FlashList } from '@shopify/flash-list';
@@ -291,6 +292,12 @@ export function PlayerPhonePortrait({ landscape = false }: PlayerPhonePortraitPr
     [],
   );
 
+  const {
+    queueListRef,
+    canJumpToNowPlaying,
+    handleJumpToNowPlaying,
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+
   const queueListHeader = useMemo(
     () => (
       <QueueHeader
@@ -298,11 +305,22 @@ export function PlayerPhonePortrait({ landscape = false }: PlayerPhonePortraitPr
         handleClearQueue={handleClearQueue}
         handleShuffle={handleShuffle}
         handleShareQueue={handleShareQueue}
+        handleJumpToNowPlaying={handleJumpToNowPlaying}
+        canJumpToNowPlaying={canJumpToNowPlaying}
         shuffling={shuffling}
         queueLength={queue.length}
       />
     ),
-    [colors, handleClearQueue, handleShuffle, handleShareQueue, shuffling, queue.length],
+    [
+      colors,
+      handleClearQueue,
+      handleShuffle,
+      handleShareQueue,
+      handleJumpToNowPlaying,
+      canJumpToNowPlaying,
+      shuffling,
+      queue.length,
+    ],
   );
 
   const headerTopPadding = insets.top + (landscape ? PHONE_LANDSCAPE_HEADER_HEIGHT : HEADER_BAR_HEIGHT);
@@ -390,16 +408,19 @@ export function PlayerPhonePortrait({ landscape = false }: PlayerPhonePortraitPr
             pointerEvents={activeTab === 'queue' ? 'auto' : 'none'}
           >
             {mountedTabs.has('queue') && (
-              <FlashList
-                data={queue}
-                renderItem={renderQueueItem}
-                keyExtractor={keyExtractor}
-                ListHeaderComponent={queueListHeader}
-                onScrollBeginDrag={closeOpenRow}
-                drawDistance={200}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={QUEUE_CONTENT_CONTAINER_STYLE}
-              />
+              <>
+                {queueListHeader}
+                <FlashList
+                  ref={queueListRef}
+                  data={queue}
+                  renderItem={renderQueueItem}
+                  keyExtractor={keyExtractor}
+                  onScrollBeginDrag={closeOpenRow}
+                  drawDistance={200}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={QUEUE_CONTENT_CONTAINER_STYLE}
+                />
+              </>
             )}
           </Animated.View>
 
@@ -733,7 +754,7 @@ const PlayerContent = memo(function PlayerContent({
 });
 
 /* ------------------------------------------------------------------ */
-/*  Queue header (shuffle, share, clear)                               */
+/*  Queue header (jump, shuffle, share, clear)                               */
 /* ------------------------------------------------------------------ */
 
 interface QueueHeaderProps {
@@ -741,6 +762,8 @@ interface QueueHeaderProps {
   handleClearQueue: () => void;
   handleShuffle: () => void;
   handleShareQueue: () => void;
+  handleJumpToNowPlaying: () => void;
+  canJumpToNowPlaying: boolean;
   shuffling: boolean;
   queueLength: number;
 }
@@ -750,6 +773,8 @@ const QueueHeader = memo(function QueueHeader({
   handleClearQueue,
   handleShuffle,
   handleShareQueue,
+  handleJumpToNowPlaying,
+  canJumpToNowPlaying,
   shuffling,
   queueLength,
 }: QueueHeaderProps) {
@@ -763,6 +788,27 @@ const QueueHeader = memo(function QueueHeader({
           {t('queue')}
         </Text>
         <View style={styles.queueActions}>
+          <Pressable
+            onPress={handleJumpToNowPlaying}
+            disabled={!canJumpToNowPlaying}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t('jumpToNowPlaying', {
+              defaultValue: 'Jump to now playing',
+            })}
+            accessibilityState={{ disabled: !canJumpToNowPlaying }}
+            style={({ pressed }) => [
+              styles.queueActionButton,
+              pressed && styles.pressed,
+              !canJumpToNowPlaying && { opacity: 0.4 },
+            ]}
+          >
+            <Ionicons
+              name="locate-outline"
+              size={20}
+              color={colors.textPrimary}
+            />
+          </Pressable>
           <ShuffleButton
             onPress={handleShuffle}
             disabled={shuffling || queueLength < 2}

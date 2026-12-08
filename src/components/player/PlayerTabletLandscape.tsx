@@ -1,3 +1,4 @@
+import { useQueueJump } from '@/hooks/useQueueJump';
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons/static";
 import { FlashList } from '@shopify/flash-list';
@@ -234,6 +235,12 @@ export function PlayerTabletLandscape({
     [currentTrackIndex, queueColors, handleQueueItemPress, handleQueueItemLongPress],
   );
 
+  const {
+    queueListRef,
+    canJumpToNowPlaying,
+    handleJumpToNowPlaying,
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+
   const keyExtractor = useCallback(
     (item: Child, index: number) => `${item.id}-${index}`,
     [],
@@ -466,6 +473,27 @@ export function PlayerTabletLandscape({
                       {t('queue')}
                     </Text>
                     <View style={styles.queueActions}>
+                      <Pressable
+                        onPress={handleJumpToNowPlaying}
+                        disabled={!canJumpToNowPlaying}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('jumpToNowPlaying', {
+                          defaultValue: 'Jump to now playing',
+                        })}
+                        accessibilityState={{ disabled: !canJumpToNowPlaying }}
+                        style={({ pressed }) => [
+                          styles.queueActionButton,
+                          pressed && styles.pressed,
+                          !canJumpToNowPlaying && { opacity: 0.4 },
+                        ]}
+                      >
+                        <Ionicons
+                          name="locate-outline"
+                          size={18}
+                          color={colors.textPrimary}
+                        />
+                      </Pressable>
                       <ShuffleButton
                         onPress={handleShuffle}
                         disabled={shuffling || queue.length < 2}
@@ -502,6 +530,7 @@ export function PlayerTabletLandscape({
                   {/* Queue list */}
                   <View style={styles.queueList}>
                     <FlashList
+                      ref={queueListRef}
                       data={queue}
                       renderItem={renderQueueItem}
                       keyExtractor={keyExtractor}

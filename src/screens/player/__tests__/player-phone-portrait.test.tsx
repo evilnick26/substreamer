@@ -237,6 +237,8 @@ jest.mock('@/utils/stringHelpers', () => ({
   minDelay: () => Promise.resolve(),
 }));
 
+const mockScrollToIndex = jest.fn().mockResolvedValue(undefined);
+
 jest.mock('@shopify/flash-list', () => {
   const React = require('react');
   const { View } = require('react-native');
@@ -248,8 +250,12 @@ jest.mock('@shopify/flash-list', () => {
         ListHeaderComponent?: React.ReactNode;
         keyExtractor?: (item: unknown, index: number) => string;
       },
-      _ref: unknown,
+      ref: unknown,
     ) {
+      React.useImperativeHandle(ref, () => ({
+        scrollToIndex: mockScrollToIndex,
+      }));
+
       return (
         <View testID="flash-list">
           {ListHeaderComponent}
@@ -326,6 +332,133 @@ beforeEach(() => {
     error: null,
     retrying: false,
   });
+});
+
+describe('Jump to now playing in queue (#079)', () => {
+  beforeEach(() => {
+    mockScrollToIndex.mockClear();
+  });
+
+  it.each([false, true])(
+    'centres the current queue entry without changing playback (landscape=%s)',
+    async (landscape) => {
+      playerStore.setState({
+        currentTrack: MOCK_QUEUE[1],
+        currentTrackIndex: 1,
+      });
+
+      const screen = render(
+        <PlayerPhonePortrait landscape={landscape} />,
+      );
+
+      fireEvent.press(screen.getByLabelText('Queue'));
+      await act(async () => {});
+
+      const before = playerStore.getState();
+
+      expect(mockScrollToIndex).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.press(
+          screen.getByLabelText('Jump to now playing'),
+        );
+      });
+
+      expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+      expect(mockScrollToIndex).toHaveBeenCalledWith({
+        index: 1,
+        animated: true,
+        viewPosition: 0.5,
+      });
+
+      const after = playerStore.getState();
+
+      expect(after.queue).toBe(before.queue);
+      expect(after.currentTrack).toBe(before.currentTrack);
+      expect(after.currentTrackIndex).toBe(before.currentTrackIndex);
+      expect(after.playbackState).toBe(before.playbackState);
+      expect(after.position).toBe(before.position);
+    },
+  );
+
+  it('locates the correct occurrence of a duplicate song', async () => {
+    playerStore.setState({
+      queue: [MOCK_TRACK, MOCK_QUEUE[1], MOCK_TRACK],
+      currentTrack: MOCK_TRACK,
+      currentTrackIndex: 2,
+    });
+
+    const screen = render(<PlayerPhonePortrait />);
+
+    fireEvent.press(screen.getByLabelText('Queue'));
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.press(
+        screen.getByLabelText('Jump to now playing'),
+      );
+    });
+
+    expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+    expect(mockScrollToIndex).toHaveBeenCalledWith({
+      index: 2,
+      animated: true,
+      viewPosition: 0.5,
+    });
+  });
+
+  it('uses the latest current index without automatically scrolling', async () => {
+    const screen = render(<PlayerPhonePortrait />);
+
+    fireEvent.press(screen.getByLabelText('Queue'));
+    await act(async () => {});
+
+    await act(async () => {
+      playerStore.setState({
+        currentTrack: MOCK_QUEUE[2],
+        currentTrackIndex: 2,
+      });
+    });
+
+    expect(mockScrollToIndex).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(
+        screen.getByLabelText('Jump to now playing'),
+      );
+    });
+
+    expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+    expect(mockScrollToIndex).toHaveBeenCalledWith({
+      index: 2,
+      animated: true,
+      viewPosition: 0.5,
+    });
+  });
+
+  it.each([-1, MOCK_QUEUE.length])(
+    'disables jumping for invalid queue index %s',
+    async (index) => {
+      playerStore.setState({
+        currentTrackIndex: index,
+      });
+
+      const screen = render(<PlayerPhonePortrait />);
+
+      fireEvent.press(screen.getByLabelText('Queue'));
+      await act(async () => {});
+
+      const button = screen.getByLabelText(
+        'Jump to now playing',
+      );
+
+      expect(button.props.accessibilityState.disabled).toBe(true);
+
+      fireEvent.press(button);
+
+      expect(mockScrollToIndex).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('PlayerPhonePortrait', () => {
@@ -1114,5 +1247,49 @@ describe('NPS Radio Infinite and shared actions', () => {
       repeatMode: 'off',
       radioProgressionStyle: 'balanced',
     }));
+  });
+});
+
+
+describe('Tablet portrait queue jump (#079)', () => {
+  it('centres the active queue entry without modifying playback', async () => {
+    mockScrollToIndex.mockClear();
+
+    playerStore.setState({
+      currentTrack: MOCK_QUEUE[1],
+      currentTrackIndex: 1,
+    });
+
+    const view = render(<PlayerTabletPortrait />);
+
+    if (!view.queryByLabelText('Jump to now playing')) {
+      fireEvent.press(view.getByLabelText('Queue'));
+      await act(async () => {});
+    }
+
+    const before = playerStore.getState();
+
+    expect(mockScrollToIndex).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(
+        view.getByLabelText('Jump to now playing')
+      );
+    });
+
+    expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+    expect(mockScrollToIndex).toHaveBeenCalledWith({
+      index: 1,
+      animated: true,
+      viewPosition: 0.5,
+    });
+
+    const after = playerStore.getState();
+
+    expect(after.queue).toBe(before.queue);
+    expect(after.currentTrack).toBe(before.currentTrack);
+    expect(after.currentTrackIndex).toBe(before.currentTrackIndex);
+    expect(after.playbackState).toBe(before.playbackState);
+    expect(after.position).toBe(before.position);
   });
 });

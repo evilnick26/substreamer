@@ -1,3 +1,4 @@
+import { useQueueJump } from '@/hooks/useQueueJump';
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { FlashList } from '@shopify/flash-list';
 import { memo, useCallback, useMemo } from 'react';
@@ -97,6 +98,12 @@ export function PlayerTabletSplitview() {
     [currentTrackIndex, queueColors, handleQueueItemPress, handleQueueItemLongPress],
   );
 
+  const {
+    queueListRef,
+    canJumpToNowPlaying,
+    handleJumpToNowPlaying,
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+
   const keyExtractor = useCallback(
     (item: Child, index: number) => `${item.id}-${index}`,
     [],
@@ -139,6 +146,27 @@ export function PlayerTabletSplitview() {
               {t('queue')}
             </Text>
             <View style={styles.queueActions}>
+              <Pressable
+                onPress={handleJumpToNowPlaying}
+                disabled={!canJumpToNowPlaying}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t('jumpToNowPlaying', {
+                  defaultValue: 'Jump to now playing',
+                })}
+                accessibilityState={{ disabled: !canJumpToNowPlaying }}
+                style={({ pressed }) => [
+                  styles.queueActionButton,
+                  pressed && styles.pressed,
+                  !canJumpToNowPlaying && { opacity: 0.4 },
+                ]}
+              >
+                <Ionicons
+                  name="locate-outline"
+                  size={18}
+                  color={colors.textPrimary}
+                />
+              </Pressable>
               <ShuffleButton
                 onPress={handleShuffle}
                 disabled={shuffling || queue.length < 2}
@@ -177,6 +205,7 @@ export function PlayerTabletSplitview() {
       {/* Scrollable queue list */}
       <View style={styles.queueList}>
         <FlashList
+          ref={queueListRef}
           data={queue}
           renderItem={renderQueueItem}
           keyExtractor={keyExtractor}
