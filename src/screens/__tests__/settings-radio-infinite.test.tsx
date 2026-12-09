@@ -236,8 +236,15 @@ describe('Radio Infinite progression configuration (#99)', () => {
   });
 
   function selectStyle(current: string, next: string): void {
-    fireEvent.press(screen.getByText(current));
-    fireEvent.press(screen.getByText(next));
+    fireEvent.press(screen.getByRole('radio', {
+      name: `Select ${next}`,
+    }));
+    fireEvent.press(screen.getByRole('button', {
+      name: `Configure ${current}`,
+    }));
+    fireEvent.press(screen.getByRole('button', {
+      name: `Configure ${next}`,
+    }));
   }
 
   function step(
@@ -254,6 +261,318 @@ describe('Radio Infinite progression configuration (#99)', () => {
       screen.getByLabelText(`${parameter}: ${value}`),
     ).toBeTruthy();
   }
+
+  it('displays all five headers with only the selected style expanded', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    for (const label of [
+      'Spontaneous', 'Adventurous', 'Balanced',
+      'Considered', 'User-defined',
+    ]) {
+      expect(screen.getByText(label)).toBeTruthy();
+
+      expect(screen.getByRole('radio', {
+        name: `Select ${label}`,
+      }).props.accessibilityState.checked).toBe(label === 'Balanced');
+
+      expect(screen.getByRole('button', {
+        name: `Configure ${label}`,
+      }).props.accessibilityState.expanded).toBe(label === 'Balanced');
+    }
+  });
+
+  it('initially expands a non-default selected style', () => {
+    playbackSettingsStore.setState({
+      radioProgressionStyle: 'considered',
+    });
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    expect(screen.getByTestId('radio-infinite-policy-considered'))
+      .toBeTruthy();
+    expect(screen.queryByTestId('radio-infinite-policy-balanced'))
+      .toBeNull();
+  });
+
+  it('expands multiple cards without changing playback configuration', () => {
+    playbackSettingsStore.setState({ repeatMode: 'radio' });
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    const before = playbackSettingsStore.getState();
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Configure Adventurous',
+    }));
+
+    expect(screen.getByTestId('radio-infinite-policy-balanced'))
+      .toBeTruthy();
+    expect(screen.getByTestId('radio-infinite-policy-adventurous'))
+      .toBeTruthy();
+
+    expect(playbackSettingsStore.getState()).toBe(before);
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Configure Adventurous',
+    }));
+
+    expect(screen.queryByTestId('radio-infinite-policy-adventurous'))
+      .toBeNull();
+    expect(playbackSettingsStore.getState()).toBe(before);
+  });
+
+  it('selects a style without changing card expansion', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    fireEvent.press(screen.getByRole('radio', {
+      name: 'Select Adventurous',
+    }));
+
+    expect(playbackSettingsStore.getState()).toMatchObject({
+      radioProgressionStyle: 'adventurous',
+      repeatMode: 'off',
+    });
+
+    expect(screen.getByTestId('radio-infinite-policy-balanced'))
+      .toBeTruthy();
+    expect(screen.queryByTestId('radio-infinite-policy-adventurous'))
+      .toBeNull();
+  });
+
+  it('edits and resets an unselected style independently', () => {
+    playbackSettingsStore.setState({ repeatMode: 'radio' });
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    step('Increase', 'Refill target');
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Configure Balanced',
+    }));
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Configure Adventurous',
+    }));
+
+    step('Increase', 'Refill target');
+    expectValue('Refill target', 6);
+
+    expect(playbackSettingsStore.getState()).toMatchObject({
+      radioProgressionStyle: 'balanced',
+      repeatMode: 'radio',
+      radioPolicyOverrides: {
+        balanced: { target: 11 },
+        adventurous: { target: 6 },
+      },
+    });
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Reset Adventurous to defaults',
+    }));
+
+    expectValue('Refill target', 5);
+    expect(playbackSettingsStore.getState().radioPolicyOverrides)
+      .toMatchObject({ balanced: { target: 11 } });
+    expect(playbackSettingsStore.getState().radioPolicyOverrides.adventurous)
+      .toBeUndefined();
+    expect(playbackSettingsStore.getState().radioProgressionStyle)
+      .toBe('balanced');
+    expect(playbackSettingsStore.getState().repeatMode)
+      .toBe('radio');
+  });
+
+  it('displays the default lifespan and effective range', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    expectValue('Base lifespan', 4);
+    expectValue('Variance amount', 1);
+    expect(screen.getByLabelText('Variance')).toBeTruthy();
+    expect(screen.getByText('Variance direction')).toBeTruthy();
+    expect(screen.getByText('Both')).toBeTruthy();
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 3–5 successful refills, chosen at random.',
+    )).toBeTruthy();
+  });
+
+  it('updates the effective range using bounded lifespan steppers', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    step('Increase', 'Base lifespan');
+    expectValue('Base lifespan', 5);
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 4–6 successful refills, chosen at random.',
+    )).toBeTruthy();
+
+    expect(screen.getByLabelText('Increase Base lifespan')
+      .props.accessibilityState.disabled).toBe(true);
+
+    for (let index = 0; index < 4; index += 1) {
+      step('Increase', 'Variance amount');
+    }
+
+    expectValue('Variance amount', 5);
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 1–10 successful refills, chosen at random.',
+    )).toBeTruthy();
+
+    expect(screen.getByLabelText('Increase Variance amount')
+      .props.accessibilityState.disabled).toBe(true);
+  });
+
+  it('enforces the lower lifespan stepper bounds', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    for (let index = 0; index < 3; index += 1) {
+      step('Decrease', 'Base lifespan');
+    }
+
+    expectValue('Base lifespan', 1);
+    expectValue('Variance amount', 1);
+
+    expect(screen.getByLabelText('Decrease Base lifespan')
+      .props.accessibilityState.disabled).toBe(true);
+
+    expect(screen.getByLabelText('Decrease Variance amount')
+      .props.accessibilityState.disabled).toBe(true);
+
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 1–2 successful refills, chosen at random.',
+    )).toBeTruthy();
+  });
+
+  it('retains a non-default variance direction while disabled', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    step('Increase', 'Variance amount');
+
+    fireEvent.press(screen.getByText('Both'));
+    fireEvent.press(screen.getByText('Higher'));
+
+    fireEvent(
+      screen.getByLabelText('Variance'),
+      'valueChange',
+      false,
+    );
+
+    expect(screen.queryByText('Variance direction')).toBeNull();
+    expect(screen.queryByText('Variance amount')).toBeNull();
+
+    expect(playbackSettingsStore.getState()
+      .radioPolicyOverrides.balanced).toMatchObject({
+        primarySeedVarianceEnabled: false,
+        primarySeedVarianceAmount: 2,
+        primarySeedVarianceType: 'HIGHER',
+      });
+
+    fireEvent(
+      screen.getByLabelText('Variance'),
+      'valueChange',
+      true,
+    );
+
+    expectValue('Variance amount', 2);
+    expect(screen.getByText('Higher')).toBeTruthy();
+
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 4–6 successful refills, chosen at random.',
+    )).toBeTruthy();
+  });
+
+  it('hides variance controls without discarding their values', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    step('Increase', 'Variance amount');
+
+    fireEvent(
+      screen.getByLabelText('Variance'),
+      'valueChange',
+      false,
+    );
+
+    expect(screen.queryByText('Variance amount')).toBeNull();
+    expect(screen.queryByText('Variance direction')).toBeNull();
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 4 successful refills.',
+    )).toBeTruthy();
+
+    expect(playbackSettingsStore.getState()
+      .radioPolicyOverrides.balanced).toMatchObject({
+        primarySeedVarianceEnabled: false,
+        primarySeedVarianceAmount: 2,
+        primarySeedVarianceType: 'BOTH',
+      });
+
+    fireEvent(
+      screen.getByLabelText('Variance'),
+      'valueChange',
+      true,
+    );
+
+    expectValue('Variance amount', 2);
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 2–6 successful refills, chosen at random.',
+    )).toBeTruthy();
+  });
+
+  it('updates the lifespan when the variance direction changes', () => {
+    render(<SettingsRadioInfiniteScreen />);
+
+    fireEvent.press(screen.getByText('Both'));
+    fireEvent.press(screen.getByText('Higher'));
+
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 4–5 successful refills, chosen at random.',
+    )).toBeTruthy();
+
+    fireEvent.press(screen.getByText('Higher'));
+    fireEvent.press(screen.getByText('Lower'));
+
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 3–4 successful refills, chosen at random.',
+    )).toBeTruthy();
+
+    expect(playbackSettingsStore.getState()
+      .radioPolicyOverrides.balanced).toMatchObject({
+        primarySeedVarianceType: 'LOWER',
+      });
+  });
+
+  it('edits and resets lifespan settings for an inactive style', () => {
+    playbackSettingsStore.setState({ repeatMode: 'radio' });
+
+    render(<SettingsRadioInfiniteScreen />);
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Configure Balanced',
+    }));
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Configure Adventurous',
+    }));
+
+    step('Increase', 'Base lifespan');
+
+    expect(playbackSettingsStore.getState()).toMatchObject({
+      radioProgressionStyle: 'balanced',
+      repeatMode: 'radio',
+      radioPolicyOverrides: {
+        adventurous: { primarySeedBase: 5 },
+      },
+    });
+
+    expect(playbackSettingsStore.getState()
+      .radioPolicyOverrides.balanced).toBeUndefined();
+
+    fireEvent.press(screen.getByRole('button', {
+      name: 'Reset Adventurous to defaults',
+    }));
+
+    expectValue('Base lifespan', 4);
+    expect(screen.getByText(
+      'Normal Primary Seed lifespan: 3–5 successful refills, chosen at random.',
+    )).toBeTruthy();
+
+    expect(playbackSettingsStore.getState()
+      .radioPolicyOverrides.adventurous).toBeUndefined();
+  });
 
   it('displays Balanced and its factory policy initially', () => {
     render(<SettingsRadioInfiniteScreen />);
