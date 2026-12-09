@@ -303,6 +303,10 @@ describe('playbackSettingsStore', () => {
       minimum: 6,
       requestSize: 24,
       refillThreshold: 5,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     };
 
     const hydrate = async (state: Record<string, unknown>) => {
@@ -489,6 +493,10 @@ describe('playbackSettingsStore', () => {
       minimum: 6,
       requestSize: 24,
       refillThreshold: 5,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     };
 
     const state = () => playbackSettingsStore.getState();

@@ -1923,6 +1923,10 @@ describe('Configurable refill policies (#088)', () => {
     minimum: 2,
     requestSize: 7,
     refillThreshold: 6,
+    primarySeedBase: 4,
+    primarySeedVarianceEnabled: true,
+    primarySeedVarianceAmount: 1,
+    primarySeedVarianceType: 'BOTH' as const,
   };
 
   function useQueueWithUpcoming(upcoming: number): void {
@@ -2078,7 +2082,10 @@ describe('Configurable refill policies (#088)', () => {
     expect(refillEvents('started')).toEqual([
       expect.objectContaining({
         progressionStyle: 'user-defined',
-        ...customPolicy,
+        target: customPolicy.target,
+        minimum: customPolicy.minimum,
+        requestSize: customPolicy.requestSize,
+        refillThreshold: customPolicy.refillThreshold,
         upcoming: 6,
       }),
     ]);
@@ -2183,6 +2190,10 @@ describe('Configurable refill policies (#088)', () => {
       minimum: 1,
       requestSize: 5,
       refillThreshold: 0,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     };
 
     const seedBefore = radioInfiniteSeedSession.getSnapshot();
@@ -2204,7 +2215,12 @@ describe('Configurable refill policies (#088)', () => {
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
 
     expect(refillEvents('started')).toEqual([
-      expect.objectContaining(customPolicy),
+      expect.objectContaining({
+        target: customPolicy.target,
+        minimum: customPolicy.minimum,
+        requestSize: customPolicy.requestSize,
+        refillThreshold: customPolicy.refillThreshold,
+      }),
     ]);
 
     // The new threshold is zero, so one upcoming track is too many.
@@ -2225,8 +2241,18 @@ describe('Configurable refill policies (#088)', () => {
     expect(requestedCounts()).toEqual([7, 7, 5]);
 
     expect(refillEvents('started')).toEqual([
-      expect.objectContaining(customPolicy),
-      expect.objectContaining(updatedPolicy),
+      expect.objectContaining({
+        target: customPolicy.target,
+        minimum: customPolicy.minimum,
+        requestSize: customPolicy.requestSize,
+        refillThreshold: customPolicy.refillThreshold,
+      }),
+      expect.objectContaining({
+          target: updatedPolicy.target,
+          minimum: updatedPolicy.minimum,
+          requestSize: updatedPolicy.requestSize,
+          refillThreshold: updatedPolicy.refillThreshold,
+        }),
     ]);
   });
 
@@ -2259,7 +2285,12 @@ describe('Configurable refill policies (#088)', () => {
     expect(requestedCounts()).toEqual([7, 20]);
 
     expect(refillEvents('started')).toEqual([
-      expect.objectContaining(customPolicy),
+      expect.objectContaining({
+        target: customPolicy.target,
+        minimum: customPolicy.minimum,
+        requestSize: customPolicy.requestSize,
+        refillThreshold: customPolicy.refillThreshold,
+      }),
       expect.objectContaining({
         target: 10,
         minimum: 5,
@@ -2275,6 +2306,10 @@ describe('Configurable refill policies (#088)', () => {
       minimum: 1,
       requestSize: 8,
       refillThreshold: 15,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     });
 
     useQueueWithUpcoming(0);

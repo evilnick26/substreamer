@@ -1,5 +1,11 @@
 /** Issues #88/#99: Pure Radio Infinite policy definitions and validation. */
 
+import {
+  DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
+  assertValidRadioInfiniteSeedLifespanPolicy,
+  type RadioInfiniteSeedLifespanPolicy,
+} from './radioInfiniteSeedLifespan';
+
 export type RadioInfiniteProgressionStyle =
   | 'spontaneous'
   | 'adventurous'
@@ -7,15 +13,18 @@ export type RadioInfiniteProgressionStyle =
   | 'considered'
   | 'user-defined';
 
-export interface RadioInfiniteRefillPolicy {
+export interface RadioInfiniteRefillPolicy
+  extends RadioInfiniteSeedLifespanPolicy {
   readonly target: number;
   readonly minimum: number;
   readonly requestSize: number;
   readonly refillThreshold: number;
 }
 
-export type RadioInfinitePolicyParameter =
-  keyof RadioInfiniteRefillPolicy;
+export type RadioInfinitePolicyParameter = {
+  [K in keyof RadioInfiniteRefillPolicy]:
+    RadioInfiniteRefillPolicy[K] extends number ? K : never;
+}[keyof RadioInfiniteRefillPolicy];
 
 export interface RadioInfinitePolicyBounds {
   readonly minimum: number;
@@ -39,6 +48,9 @@ export function getRadioInfinitePolicyBounds(
       return { minimum: 1, maximum: 30 };
     case 'refillThreshold':
       return { minimum: 0, maximum: 15 };
+    case 'primarySeedBase':
+    case 'primarySeedVarianceAmount':
+      return { minimum: 1, maximum: 5 };
   }
 }
 
@@ -57,30 +69,35 @@ export const RADIO_INFINITE_REFILL_POLICIES: Readonly<
     minimum: 3,
     requestSize: 8,
     refillThreshold: 1,
+    ...DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   }),
   adventurous: Object.freeze({
     target: 5,
     minimum: 3,
     requestSize: 10,
     refillThreshold: 2,
+    ...DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   }),
   balanced: Object.freeze({
     target: 10,
     minimum: 5,
     requestSize: 20,
     refillThreshold: 3,
+    ...DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   }),
   considered: Object.freeze({
     target: 15,
     minimum: 10,
     requestSize: 30,
     refillThreshold: 4,
+    ...DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   }),
   'user-defined': Object.freeze({
     target: 10,
     minimum: 5,
     requestSize: 20,
     refillThreshold: 3,
+    ...DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   }),
 });
 
@@ -131,6 +148,10 @@ export function createRadioInfiniteRefillPolicy(
     minimum: policy.minimum,
     requestSize: policy.requestSize,
     refillThreshold: policy.refillThreshold,
+    primarySeedBase: policy.primarySeedBase,
+    primarySeedVarianceEnabled: policy.primarySeedVarianceEnabled,
+    primarySeedVarianceAmount: policy.primarySeedVarianceAmount,
+    primarySeedVarianceType: policy.primarySeedVarianceType,
   };
 
   const parameters = [
@@ -150,6 +171,8 @@ export function createRadioInfiniteRefillPolicy(
       bounds.maximum,
     );
   }
+
+  assertValidRadioInfiniteSeedLifespanPolicy(replacement);
 
   return Object.freeze(replacement);
 }

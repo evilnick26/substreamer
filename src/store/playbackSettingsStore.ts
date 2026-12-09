@@ -200,7 +200,12 @@ function hydrateRadioPolicyOverrides(
         candidate as RadioInfiniteRefillPolicy,
       );
     } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
+      if (
+        !(error instanceof RangeError) &&
+        !(error instanceof TypeError)
+      ) {
+        throw error;
+      }
       // Invalid persisted policies fall back to their own factory defaults.
     }
   }

@@ -28,6 +28,10 @@ const customPolicy: RadioInfiniteRefillPolicy = {
   minimum: 6,
   requestSize: 24,
   refillThreshold: 5,
+  primarySeedBase: 4,
+  primarySeedVarianceEnabled: true,
+  primarySeedVarianceAmount: 1,
+  primarySeedVarianceType: 'BOTH' as const,
 };
 
 beforeEach(() => {
@@ -73,6 +77,10 @@ describe('Radio Infinite factory defaults (#088)', () => {
         minimum,
         requestSize,
         refillThreshold,
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH' as const,
       });
     },
   );
@@ -217,6 +225,10 @@ describe('Radio Infinite policy overrides (#088)', () => {
       minimum: 5,
       requestSize: 20,
       refillThreshold: 3,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     });
   });
 });
@@ -228,18 +240,30 @@ describe('Radio Infinite policy validation (#088)', () => {
       minimum: 1,
       requestSize: 1,
       refillThreshold: 0,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     },
     {
       target: 30,
       minimum: 30,
       requestSize: 30,
       refillThreshold: 15,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     },
     {
       target: 30,
       minimum: 20,
       requestSize: 1,
       refillThreshold: 15,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     },
   ])('accepts valid boundary configuration %j', (policy) => {
     setRadioInfiniteRefillPolicy('balanced', policy);
@@ -384,4 +408,95 @@ describe('Shared progression policy bounds (#99)', () => {
       expect(getRadioInfiniteRefillPolicy('balanced')).toBe(previous);
     },
   );
+});
+
+
+describe('Primary Seed lifespan policy integration', () => {
+  test.each(styles)('retains the factory lifespan for %s', (style) => {
+    expect(getRadioInfiniteRefillPolicy(style)).toMatchObject({
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH',
+    });
+  });
+
+  test.each(styles)('supports independent lifespan settings for %s', (style) => {
+    const custom = {
+      ...getRadioInfiniteRefillPolicy(style),
+      primarySeedBase: 5,
+      primarySeedVarianceEnabled: false,
+      primarySeedVarianceAmount: 3,
+      primarySeedVarianceType: 'HIGHER' as const,
+    };
+
+    setRadioInfiniteRefillPolicy(style, custom);
+
+    expect(getRadioInfiniteRefillPolicy(style)).toEqual(custom);
+    expect(Object.isFrozen(getRadioInfiniteRefillPolicy(style))).toBe(true);
+
+    for (const other of styles) {
+      if (other !== style) {
+        expect(getRadioInfiniteRefillPolicy(other)).toBe(
+          RADIO_INFINITE_REFILL_POLICIES[other],
+        );
+      }
+    }
+
+    resetRadioInfiniteRefillPolicy(style);
+
+    expect(getRadioInfiniteRefillPolicy(style)).toBe(
+      RADIO_INFINITE_REFILL_POLICIES[style],
+    );
+  });
+
+  test('preserves hidden variance values and immutable snapshots', () => {
+    const custom = {
+      ...getRadioInfiniteRefillPolicy('balanced'),
+      primarySeedBase: 2,
+      primarySeedVarianceAmount: 5,
+      primarySeedVarianceType: 'LOWER' as const,
+    };
+
+    setRadioInfiniteRefillPolicy('balanced', custom);
+    const snapshot = getRadioInfiniteRefillPolicy('balanced');
+
+    setRadioInfiniteRefillPolicy('balanced', {
+      ...snapshot,
+      primarySeedVarianceEnabled: false,
+    });
+
+    expect(snapshot).toEqual(custom);
+    expect(getRadioInfiniteRefillPolicy('balanced')).toEqual({
+      ...custom,
+      primarySeedVarianceEnabled: false,
+    });
+
+    resetAllRadioInfiniteRefillPolicies();
+
+    expect(getRadioInfiniteRefillPolicy('balanced')).toBe(
+      RADIO_INFINITE_REFILL_POLICIES.balanced,
+    );
+    expect(snapshot).toEqual(custom);
+  });
+
+  test.each([
+    { primarySeedBase: 0 },
+    { primarySeedBase: 6 },
+    { primarySeedVarianceAmount: 0 },
+    { primarySeedVarianceAmount: 6 },
+    { primarySeedVarianceEnabled: 'true' },
+    { primarySeedVarianceType: 'UNKNOWN' },
+  ])('rejects malformed lifespan settings %j', (invalid) => {
+    const previous = getRadioInfiniteRefillPolicy('balanced');
+
+    expect(() =>
+      setRadioInfiniteRefillPolicy('balanced', {
+        ...previous,
+        ...invalid,
+      } as RadioInfiniteRefillPolicy),
+    ).toThrow();
+
+    expect(getRadioInfiniteRefillPolicy('balanced')).toBe(previous);
+  });
 });

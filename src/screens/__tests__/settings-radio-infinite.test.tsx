@@ -188,6 +188,10 @@ describe('Dedicated Radio Infinite Settings (#99)', () => {
       minimum: 8,
       requestSize: 25,
       refillThreshold: 3,
+      primarySeedBase: 4,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 1,
+      primarySeedVarianceType: 'BOTH' as const,
     });
 
     playbackSettingsStore.setState({
@@ -384,6 +388,10 @@ describe('Radio Infinite progression configuration (#99)', () => {
         minimum: 1,
         requestSize: 1,
         refillThreshold: 0,
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH' as const,
       });
 
       render(<SettingsRadioInfiniteScreen />);
@@ -402,6 +410,10 @@ describe('Radio Infinite progression configuration (#99)', () => {
             minimum: field === 'minimum' ? 30 : 1,
             requestSize: 30,
             refillThreshold: 15,
+            primarySeedBase: 4,
+            primarySeedVarianceEnabled: true,
+            primarySeedVarianceAmount: 1,
+            primarySeedVarianceType: 'BOTH' as const,
           },
         );
       });
@@ -543,6 +555,10 @@ describe('Global Radio Infinite settings reset (#99)', () => {
         minimum: 10,
         requestSize: 30,
         refillThreshold: 4,
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH' as const,
       },
     );
 
@@ -586,6 +602,10 @@ describe('Global Radio Infinite settings reset (#99)', () => {
         minimum: 6,
         requestSize: 24,
         refillThreshold: 5,
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH' as const,
       });
 
       settings.setRadioPolicyOverride('user-defined', {
@@ -593,6 +613,10 @@ describe('Global Radio Infinite settings reset (#99)', () => {
         minimum: 4,
         requestSize: 16,
         refillThreshold: 2,
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH' as const,
       });
 
       playbackSettingsStore.setState({
