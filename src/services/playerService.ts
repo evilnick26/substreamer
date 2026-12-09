@@ -45,6 +45,15 @@ import {
   requestRadioInfiniteRefill,
 } from './radioInfiniteDispatcher';
 import { radioInfiniteSeedSession } from './radioInfiniteSeed';
+import {
+  getRadioInfiniteProgressionStyle,
+  getRadioInfiniteRefillPolicy,
+} from './radioInfinitePolicy';
+import {
+  DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
+  getRadioInfiniteSeedLifespanRange,
+  type RadioInfiniteSeedLifespanPolicy,
+} from './radioInfiniteSeedLifespan';
 import type { RadioInfiniteProgressionStyle } from './radioInfinitePolicyDefinitions';
 import { logRadioInfinite } from './radioInfiniteLogger';
 import { filterRadioInfiniteRecommendations } from './radioInfiniteFilter';
@@ -165,11 +174,16 @@ function establishRadioPrimarySeed(
   reason: RadioSeedEstablishReason,
 ): void {
   const previous = radioInfiniteSeedSession.getSnapshot();
-  radioInfiniteSeedSession.reset(track.id);
+  const lifespanPolicy = getRadioInfiniteRefillPolicy(
+    getRadioInfiniteProgressionStyle(),
+  );
+  radioInfiniteSeedSession.reset(track.id, lifespanPolicy);
   const current = radioInfiniteSeedSession.getSnapshot();
   persistRadioSeed(current.seed);
 
   logRadioInfinite(`PRIMARY established ${JSON.stringify({
+    lifespanRange: getRadioInfiniteSeedLifespanRange(lifespanPolicy),
+    assignedLifespan: current.seed?.remainingRefills,
     reason,
     previousSeed: previous.seed,
     seed: current.seed,
@@ -1125,6 +1139,8 @@ export async function appendRadioInfiniteRecommendations(
   isContextCurrent: () => boolean,
   refillId?: string,
   replacement?: RadioInfinitePrimaryReplacement,
+  lifespanPolicy: RadioInfiniteSeedLifespanPolicy =
+    DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
 ): Promise<Child[]> {
   const log = (event: string, details: Record<string, unknown>): void => {
     logRadioInfinite(`APPEND ${event} ${JSON.stringify({ refillId, ...details })}`);
@@ -1227,6 +1243,7 @@ export async function appendRadioInfiniteRecommendations(
         seedGeneration,
         playable.map((child) => child.id),
         replacement,
+        lifespanPolicy,
       );
       const after = radioInfiniteSeedSession.getSnapshot();
 
@@ -1239,11 +1256,20 @@ export async function appendRadioInfiniteRecommendations(
           (id) => playable.some((child) => child.id === id),
         );
 
+      const rotated =
+        accounted &&
+        !primaryReplaced &&
+        before.seed?.remainingRefills === 1;
+
       if (accounted) {
         persistRadioSeed(after.seed);
       }
 
       log('completed', {
+        ...(primaryReplaced || rotated ? {
+          lifespanRange: getRadioInfiniteSeedLifespanRange(lifespanPolicy),
+          assignedLifespan: after.seed?.remainingRefills,
+        } : {}),
         count: playable.length,
         tracks: playable.map((child) => ({
           id: child.id,
@@ -1254,10 +1280,7 @@ export async function appendRadioInfiniteRecommendations(
         requestedGeneration: seedGeneration,
         before,
         after,
-        rotated:
-          accounted &&
-          !primaryReplaced &&
-          before.seed?.remainingRefills === 1,
+        rotated,
         primaryReplaced,
       });
 

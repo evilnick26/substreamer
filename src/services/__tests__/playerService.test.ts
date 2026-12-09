@@ -1511,10 +1511,28 @@ describe('Radio Infinite primary seed on repeat-mode transitions', () => {
     expect(seed.remainingRefills).toBeLessThanOrEqual(5);
     expect(persistRadioSeed).toHaveBeenLastCalledWith(seed);
 
-    expect(require('../radioInfiniteLogger').logRadioInfinite)
-      .toHaveBeenCalledWith(expect.stringContaining(
-        'PRIMARY established {"reason":"radio-enabled"',
-      ));
+    const primaryDiagnostic = (
+      require('../radioInfiniteLogger').logRadioInfinite as jest.Mock
+    ).mock.calls
+      .map(([message]) => message as string)
+      .find(message => message.startsWith('PRIMARY established '));
+
+    expect(primaryDiagnostic).toBeDefined();
+
+    const diagnostic = JSON.parse(
+      primaryDiagnostic!.slice('PRIMARY established '.length),
+    );
+
+    expect(diagnostic).toEqual(expect.objectContaining({
+      reason: 'radio-enabled',
+      lifespanRange: { minimum: 3, maximum: 5 },
+      assignedLifespan: expect.any(Number),
+    }));
+
+    expect(diagnostic.assignedLifespan).toBeGreaterThanOrEqual(3);
+    expect(diagnostic.assignedLifespan).toBeLessThanOrEqual(5);
+    expect(diagnostic.assignedLifespan)
+      .toBe(diagnostic.seed.remainingRefills);
   });
 
   it.each([

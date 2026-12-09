@@ -2,6 +2,7 @@ import {
   DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   MAX_RADIO_INFINITE_SEED_LIFESPAN,
   sampleRadioInfiniteSeedLifespan,
+  type RadioInfiniteSeedLifespanPolicy,
 } from './radioInfiniteSeedLifespan';
 
 export interface RadioInfiniteSeed {
@@ -37,6 +38,8 @@ export function isValidRadioInfiniteSeed(
 
 export function createRadioInfiniteSeed(
   primarySeedId: string,
+  lifespanPolicy: RadioInfiniteSeedLifespanPolicy =
+    DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
 ): RadioInfiniteSeed {
   if (!primarySeedId.trim()) {
     throw new Error('Radio Infinite requires a primary seed ID.');
@@ -45,7 +48,7 @@ export function createRadioInfiniteSeed(
   return {
     primarySeedId,
     remainingRefills: sampleRadioInfiniteSeedLifespan(
-      DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
+      lifespanPolicy,
     ),
   };
 }
@@ -103,6 +106,8 @@ export function advanceRadioInfiniteSeed(
   seed: RadioInfiniteSeed,
   appendedIds: readonly string[],
   replacement?: RadioInfinitePrimaryReplacement,
+  lifespanPolicy: RadioInfiniteSeedLifespanPolicy =
+    DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
 ): RadioInfiniteSeed {
   if (appendedIds.length === 0) return seed;
 
@@ -114,11 +119,11 @@ export function advanceRadioInfiniteSeed(
       (id) => appendedIds.includes(id),
     )
   ) {
-    return createRadioInfiniteSeed(replacement.primarySeedId);
+    return createRadioInfiniteSeed(replacement.primarySeedId, lifespanPolicy);
   }
 
   if (seed.remainingRefills === 1) {
-    return createRadioInfiniteSeed(appendedIds[0]);
+    return createRadioInfiniteSeed(appendedIds[0], lifespanPolicy);
   }
 
   return {
@@ -141,8 +146,12 @@ export class RadioInfiniteSeedSession {
     };
   }
 
-  reset(primarySeedId: string): void {
-    this.seed = createRadioInfiniteSeed(primarySeedId);
+  reset(
+    primarySeedId: string,
+    lifespanPolicy: RadioInfiniteSeedLifespanPolicy =
+      DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
+  ): void {
+    this.seed = createRadioInfiniteSeed(primarySeedId, lifespanPolicy);
     this.generation += 1;
   }
 
@@ -173,6 +182,8 @@ export class RadioInfiniteSeedSession {
     generation: number,
     appendedIds: readonly string[],
     replacement?: RadioInfinitePrimaryReplacement,
+    lifespanPolicy: RadioInfiniteSeedLifespanPolicy =
+      DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
   ): boolean {
     if (
       generation !== this.generation ||
@@ -186,6 +197,7 @@ export class RadioInfiniteSeedSession {
       this.seed,
       appendedIds,
       replacement,
+      lifespanPolicy,
     );
     return true;
   }

@@ -552,7 +552,8 @@ export async function refillRadioInfinite(): Promise<number> {
       seedGeneration,
       isContextCurrent,
       refillId,
-      ...(replacement ? [replacement] : []),
+      replacement,
+      policy,
     );
 
     appendedCount = appended.length;

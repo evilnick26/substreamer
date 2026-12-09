@@ -1570,6 +1570,14 @@ describe('Stage 4 primary replacement provenance (#088)', () => {
       recommendationIds: ['d', 'e'],
     });
 
+    expect(mockAppendRecommendations.mock.calls[0][5])
+      .toEqual(expect.objectContaining({
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH',
+      }));
+
     // The recommendation service must not mutate the seed itself.
     expect(radioInfiniteSeedSession.getSnapshot()).toEqual(previous);
   });
@@ -1580,7 +1588,15 @@ describe('Stage 4 primary replacement provenance (#088)', () => {
     await expect(refillRadioInfinite()).resolves.toBe(3);
 
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
-    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(6);
+    expect(mockAppendRecommendations.mock.calls[0][4]).toBeUndefined();
+    expect(mockAppendRecommendations.mock.calls[0][5])
+      .toEqual(expect.objectContaining({
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH',
+      }));
   });
 
   test('does not propose replacement when Stage 4 only returns duplicates', async () => {
@@ -1589,7 +1605,15 @@ describe('Stage 4 primary replacement provenance (#088)', () => {
     await expect(refillRadioInfinite()).resolves.toBe(3);
 
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
-    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(6);
+    expect(mockAppendRecommendations.mock.calls[0][4]).toBeUndefined();
+    expect(mockAppendRecommendations.mock.calls[0][5])
+      .toEqual(expect.objectContaining({
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH',
+      }));
   });
 
   test('only forwards eligible Stage 4 recommendation IDs', async () => {
@@ -1621,7 +1645,15 @@ describe('Stage 4 primary replacement provenance (#088)', () => {
     await expect(refillRadioInfinite()).resolves.toBe(3);
 
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
-    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(6);
+    expect(mockAppendRecommendations.mock.calls[0][4]).toBeUndefined();
+    expect(mockAppendRecommendations.mock.calls[0][5])
+      .toEqual(expect.objectContaining({
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH',
+      }));
   });
 
   test('does not reset the primary when Stage 4 uses the same track', async () => {
@@ -1637,7 +1669,15 @@ describe('Stage 4 primary replacement provenance (#088)', () => {
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(3);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
-    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(4);
+    expect(mockAppendRecommendations.mock.calls[0]).toHaveLength(6);
+    expect(mockAppendRecommendations.mock.calls[0][4]).toBeUndefined();
+    expect(mockAppendRecommendations.mock.calls[0][5])
+      .toEqual(expect.objectContaining({
+        primarySeedBase: 4,
+        primarySeedVarianceEnabled: true,
+        primarySeedVarianceAmount: 1,
+        primarySeedVarianceType: 'BOTH',
+      }));
   });
 
   test('does not forward a replacement after context invalidation', async () => {
@@ -1844,12 +1884,25 @@ describe('Progression style policies (#088)', () => {
 
     // Account for successful appends, as the real player service does.
     mockAppendRecommendations.mockImplementation(
-      async (tracks: Child[], generation: number) => {
+      async (
+        tracks: Child[],
+        generation: number,
+        _isContextCurrent: () => boolean,
+        _refillId: string,
+        replacement: Parameters<
+          typeof radioInfiniteSeedSession.completeRefill
+        >[2],
+        lifespanPolicy: Parameters<
+          typeof radioInfiniteSeedSession.completeRefill
+        >[3],
+      ) => {
         mockQueue = [...mockQueue, ...tracks];
 
         radioInfiniteSeedSession.completeRefill(
           generation,
           tracks.map(track => track.id),
+          replacement,
+          lifespanPolicy,
         );
 
         return tracks;
@@ -2182,7 +2235,15 @@ describe('Configurable refill policies (#088)', () => {
   });
 
   test('retains a policy snapshot across fallback and adopts edits on the next refill', async () => {
-    setRadioInfiniteRefillPolicy('balanced', customPolicy);
+    const initialPolicy: RadioInfiniteRefillPolicy = {
+      ...customPolicy,
+      primarySeedBase: 5,
+      primarySeedVarianceEnabled: true,
+      primarySeedVarianceAmount: 5,
+      primarySeedVarianceType: 'HIGHER',
+    };
+
+    setRadioInfiniteRefillPolicy('balanced', initialPolicy);
     useQueueWithUpcoming(6);
 
     const updatedPolicy: RadioInfiniteRefillPolicy = {
@@ -2190,8 +2251,8 @@ describe('Configurable refill policies (#088)', () => {
       minimum: 1,
       requestSize: 5,
       refillThreshold: 0,
-      primarySeedBase: 4,
-      primarySeedVarianceEnabled: true,
+      primarySeedBase: 2,
+      primarySeedVarianceEnabled: false,
       primarySeedVarianceAmount: 1,
       primarySeedVarianceType: 'BOTH' as const,
     };
@@ -2213,6 +2274,8 @@ describe('Configurable refill policies (#088)', () => {
 
     expect(requestedCounts()).toEqual([7, 7]);
     expect(mockAppendRecommendations).toHaveBeenCalledTimes(1);
+    expect(mockAppendRecommendations.mock.calls[0][5])
+      .toEqual(expect.objectContaining(initialPolicy));
 
     expect(refillEvents('started')).toEqual([
       expect.objectContaining({
@@ -2239,6 +2302,10 @@ describe('Configurable refill policies (#088)', () => {
     await expect(refillRadioInfinite()).resolves.toBe(2);
 
     expect(requestedCounts()).toEqual([7, 7, 5]);
+
+    expect(mockAppendRecommendations).toHaveBeenCalledTimes(2);
+    expect(mockAppendRecommendations.mock.calls[1][5])
+      .toEqual(expect.objectContaining(updatedPolicy));
 
     expect(refillEvents('started')).toEqual([
       expect.objectContaining({
@@ -2320,12 +2387,25 @@ describe('Configurable refill policies (#088)', () => {
 
     // Model the real append's queue update and seed accounting.
     mockAppendRecommendations.mockImplementation(
-      async (tracks: Child[], generation: number) => {
+      async (
+        tracks: Child[],
+        generation: number,
+        _isContextCurrent: () => boolean,
+        _refillId: string,
+        replacement: Parameters<
+          typeof radioInfiniteSeedSession.completeRefill
+        >[2],
+        lifespanPolicy: Parameters<
+          typeof radioInfiniteSeedSession.completeRefill
+        >[3],
+      ) => {
         mockQueue = [...mockQueue, ...tracks];
 
         radioInfiniteSeedSession.completeRefill(
           generation,
           tracks.map(track => track.id),
+          replacement,
+          lifespanPolicy,
         );
 
         // Simulate a refill request arriving during the append.

@@ -674,3 +674,147 @@ describe('Radio Infinite Stage 4 primary replacement (#088)', () => {
     expect(session.getSnapshot()).toEqual(previous);
   });
 });
+
+describe('Issue #101 configurable seed lifecycle', () => {
+  const fixed = {
+    primarySeedBase: 2,
+    primarySeedVarianceEnabled: false,
+    primarySeedVarianceAmount: 1,
+    primarySeedVarianceType: 'BOTH' as const,
+  };
+
+  const extended = {
+    primarySeedBase: 5,
+    primarySeedVarianceEnabled: true,
+    primarySeedVarianceAmount: 5,
+    primarySeedVarianceType: 'HIGHER' as const,
+  };
+
+  it('assigns a fixed non-default initial lifespan without randomness', () => {
+    const random = jest.spyOn(Math, 'random');
+    const session = new RadioInfiniteSeedSession();
+
+    session.reset('primary', fixed);
+
+    expect(session.getSnapshot().seed).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 2,
+    });
+    expect(random).not.toHaveBeenCalled();
+  });
+
+  it('supports an initial lifespan of ten', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+
+    expect(createRadioInfiniteSeed('primary', extended)).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 10,
+    });
+  });
+
+  it('uses the supplied policy for natural rotation', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+    const session = new RadioInfiniteSeedSession();
+    session.reset('primary', fixed);
+
+    const { generation } = session.getSnapshot();
+
+    expect(session.completeRefill(
+      generation, ['a', 'b'], undefined, extended,
+    )).toBe(true);
+
+    expect(session.getSnapshot().seed).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: 1,
+    });
+
+    expect(session.completeRefill(
+      generation, ['c', 'd'], undefined, extended,
+    )).toBe(true);
+
+    expect(session.getSnapshot().seed).toEqual({
+      primarySeedId: 'c',
+      remainingRefills: 10,
+    });
+  });
+
+  it('uses the supplied policy for emergency replacement', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+    const session = new RadioInfiniteSeedSession();
+    session.reset('primary', fixed);
+
+    const { generation } = session.getSnapshot();
+
+    expect(session.completeRefill(
+      generation,
+      ['ordinary', 'replacement-track'],
+      {
+        primarySeedId: 'replacement',
+        recommendationIds: ['replacement-track'],
+      },
+      extended,
+    )).toBe(true);
+
+    expect(session.getSnapshot()).toEqual({
+      generation,
+      seed: {
+        primarySeedId: 'replacement',
+        remainingRefills: 10,
+      },
+    });
+  });
+
+  it('does not resample an existing seed on policy change', () => {
+    const session = new RadioInfiniteSeedSession();
+    session.restore({
+      primarySeedId: 'primary',
+      remainingRefills: 10,
+    });
+
+    const random = jest.spyOn(Math, 'random');
+    const { generation } = session.getSnapshot();
+
+    expect(session.completeRefill(
+      generation, ['a'], undefined, fixed,
+    )).toBe(true);
+
+    expect(session.getSnapshot().seed?.remainingRefills).toBe(9);
+    expect(random).not.toHaveBeenCalled();
+  });
+
+  it('does not sample or consume lifespan for empty or stale refills', () => {
+    const session = new RadioInfiniteSeedSession();
+    session.reset('primary', fixed);
+
+    const before = session.getSnapshot();
+    const random = jest.spyOn(Math, 'random');
+
+    expect(session.completeRefill(
+      before.generation, [], undefined, extended,
+    )).toBe(false);
+
+    expect(session.completeRefill(
+      before.generation - 1, ['stale'], undefined, extended,
+    )).toBe(false);
+
+    expect(session.getSnapshot()).toEqual(before);
+    expect(random).not.toHaveBeenCalled();
+  });
+
+  it.each([6, 7, 8, 9, 10])(
+    'restores lifespan %s without sampling',
+    (remainingRefills) => {
+      const random = jest.spyOn(Math, 'random');
+      const session = new RadioInfiniteSeedSession();
+
+      const seed = {
+        primarySeedId: 'primary',
+        remainingRefills,
+      };
+
+      expect(session.restore(seed)).toBe(true);
+      expect(session.getSnapshot().seed).toEqual(seed);
+      expect(random).not.toHaveBeenCalled();
+    },
+  );
+});

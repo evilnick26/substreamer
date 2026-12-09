@@ -589,7 +589,7 @@ describe('Radio Infinite seed persistence', () => {
   const seed = { primarySeedId: 'primary', remainingRefills: 4 };
   const nextSeed = { primarySeedId: 'next-primary', remainingRefills: 2 };
 
-  it.each([1, 2, 3, 4, 5])(
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(
     'restores the exact primary and remaining lifespan of %i',
     async (remainingRefills) => {
       const saved = { ...seed, remainingRefills };

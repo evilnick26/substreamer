@@ -366,8 +366,8 @@ describe('Radio Infinite musical context restoration', () => {
       .toHaveBeenCalledWith(expect.stringContaining('PRIMARY restore-unavailable'));
 
     expect(require('../radioInfiniteLogger').logRadioInfinite)
-      .toHaveBeenCalledWith(expect.stringContaining(
-        'PRIMARY established {"reason":"hydration-fallback"',
+      .toHaveBeenCalledWith(expect.stringMatching(
+        /PRIMARY established \{.*"reason":"hydration-fallback"/,
       ));
   });
 
