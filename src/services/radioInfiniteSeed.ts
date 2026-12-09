@@ -1,3 +1,9 @@
+import {
+  DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
+  MAX_RADIO_INFINITE_SEED_LIFESPAN,
+  sampleRadioInfiniteSeedLifespan,
+} from './radioInfiniteSeedLifespan';
+
 export interface RadioInfiniteSeed {
   readonly primarySeedId: string;
   readonly remainingRefills: number;
@@ -25,7 +31,7 @@ export function isValidRadioInfiniteSeed(
     typeof seed.remainingRefills === 'number' &&
     Number.isInteger(seed.remainingRefills) &&
     seed.remainingRefills >= 1 &&
-    seed.remainingRefills <= 5
+    seed.remainingRefills <= MAX_RADIO_INFINITE_SEED_LIFESPAN
   );
 }
 
@@ -38,7 +44,9 @@ export function createRadioInfiniteSeed(
 
   return {
     primarySeedId,
-    remainingRefills: 3 + Math.floor(Math.random() * 3),
+    remainingRefills: sampleRadioInfiniteSeedLifespan(
+      DEFAULT_RADIO_INFINITE_SEED_LIFESPAN,
+    ),
   };
 }
 

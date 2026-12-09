@@ -635,7 +635,7 @@ describe('Radio Infinite seed persistence', () => {
     ['', 3],
     ['   ', 3],
     ['primary', 0],
-    ['primary', 6],
+    ['primary', 11],
     ['primary', 2.5],
     ['primary', 'invalid'],
   ])('rejects malformed stored seed metadata (%s, %s)', async (id, count) => {
@@ -649,6 +649,29 @@ describe('Radio Infinite seed persistence', () => {
 
     const fresh = coldStart();
     expect(fresh.getPersistedRadioSeed()).toBeNull();
+    expect(fresh.getPersistedQueue()?.queue).toHaveLength(2);
+  });
+
+  it.each([
+    ['primary', 6],
+    ['primary', 7],
+    ['primary', 8],
+    ['primary', 9],
+    ['primary', 10],
+  ])('restores extended valid seed metadata (%s, %s)', async (id, count) => {
+    persistQueue(queueOf(2), 0);
+    await flushDebounce();
+
+    realDb.runSync(
+      'UPDATE queue_snapshots SET radio_primary_seed_id = ?, radio_remaining_refills = ? WHERE id = ?;',
+      [id, count, 'live'],
+    );
+
+    const fresh = coldStart();
+    expect(fresh.getPersistedRadioSeed()).toEqual({
+      primarySeedId: 'primary',
+      remainingRefills: count,
+    });
     expect(fresh.getPersistedQueue()?.queue).toHaveLength(2);
   });
 

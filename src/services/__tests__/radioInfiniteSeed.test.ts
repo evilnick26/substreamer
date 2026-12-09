@@ -34,7 +34,7 @@ describe('Radio Infinite seed lifecycle', () => {
     expect(() => createRadioInfiniteSeed(' ')).toThrow();
   });
 
-  it.each([1, 2, 3, 4, 5])(
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(
     'accepts a persisted remaining lifespan of %s',
     (remainingRefills) => {
       expect(
@@ -58,7 +58,7 @@ describe('Radio Infinite seed lifecycle', () => {
     { primarySeedId: 'primary', remainingRefills: '3' },
     { primarySeedId: 'primary', remainingRefills: 0 },
     { primarySeedId: 'primary', remainingRefills: -1 },
-    { primarySeedId: 'primary', remainingRefills: 6 },
+    { primarySeedId: 'primary', remainingRefills: 11 },
     { primarySeedId: 'primary', remainingRefills: 2.5 },
     { primarySeedId: 'primary', remainingRefills: NaN },
     { primarySeedId: 'primary', remainingRefills: Infinity },
