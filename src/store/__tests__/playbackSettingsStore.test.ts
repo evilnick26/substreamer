@@ -841,3 +841,73 @@ describe('playbackSettingsStore', () => {
     });
   });
 });
+
+
+describe('automatic Queue centring (#118)', () => {
+  const key = playbackSettingsStore.persist.getOptions().name!;
+
+  beforeEach(() => {
+    playbackSettingsStore.setState(
+      playbackSettingsStore.getInitialState(),
+      true,
+    );
+  });
+
+  afterEach(() => {
+    playbackSettingsStore.getState().setAutoCentreQueue(true);
+  });
+
+  it('defaults to enabled', () => {
+    expect(
+      playbackSettingsStore.getInitialState().autoCentreQueue,
+    ).toBe(true);
+
+    expect(
+      playbackSettingsStore.getState().autoCentreQueue,
+    ).toBe(true);
+  });
+
+  it('can be disabled and re-enabled', () => {
+    playbackSettingsStore.getState().setAutoCentreQueue(false);
+    expect(playbackSettingsStore.getState().autoCentreQueue).toBe(false);
+
+    playbackSettingsStore.getState().setAutoCentreQueue(true);
+    expect(playbackSettingsStore.getState().autoCentreQueue).toBe(true);
+  });
+
+  it.each([true, false])(
+    'persists and rehydrates preference %s',
+    async (enabled) => {
+      playbackSettingsStore.getState().setAutoCentreQueue(enabled);
+
+      const saved = await kvStorageSync.getItem(key);
+      expect(saved).not.toBeNull();
+      expect(JSON.parse(saved!).state.autoCentreQueue).toBe(enabled);
+
+      // Change in-memory state before restoring the saved settings.
+      playbackSettingsStore.getState().setAutoCentreQueue(!enabled);
+      expect(playbackSettingsStore.getState().autoCentreQueue).toBe(!enabled);
+
+      await kvStorageSync.setItem(key, saved!);
+      await playbackSettingsStore.persist.rehydrate();
+
+      expect(playbackSettingsStore.getState().autoCentreQueue).toBe(enabled);
+    },
+  );
+
+  it('defaults to enabled when older persisted settings omit the preference',
+    async () => {
+      const version =
+        playbackSettingsStore.persist.getOptions().version ?? 0;
+
+      await kvStorageSync.setItem(key, JSON.stringify({
+        version,
+        state: { radioOfflineFallback: 'off' },
+      }));
+
+      await playbackSettingsStore.persist.rehydrate();
+
+      expect(playbackSettingsStore.getState().autoCentreQueue).toBe(true);
+    },
+  );
+});

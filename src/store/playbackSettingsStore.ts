@@ -263,6 +263,10 @@ export interface PlaybackSettingsState {
 
   /** Track-transition mode: gapless auto-advance or crossfade. */
   playbackMode: PlaybackModeSetting;
+
+  /** Centre the active song when opening the Queue. */
+  autoCentreQueue: boolean;
+  setAutoCentreQueue: (enabled: boolean) => void;
   /** Crossfade duration in ms (only applied when `playbackMode === 'crossfade'`). */
   crossfadeDurationMs: CrossfadeDurationMs;
 
@@ -401,6 +405,8 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
       scrobbleTrigger: 50,
       playbackMode: 'gapless',
       crossfadeDurationMs: 5000,
+      autoCentreQueue: true,
+      setAutoCentreQueue: (autoCentreQueue) => set({ autoCentreQueue }),
       replayGainMode: 'off',
 
       setMaxBitRate: (maxBitRate) => set({ maxBitRate }),
@@ -596,6 +602,7 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
         lookaheadCount: state.lookaheadCount,
         scrobbleTrigger: state.scrobbleTrigger,
         playbackMode: state.playbackMode,
+        autoCentreQueue: state.autoCentreQueue,
         crossfadeDurationMs: state.crossfadeDurationMs,
         replayGainMode: state.replayGainMode,
       }),

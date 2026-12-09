@@ -294,9 +294,10 @@ export function PlayerPhonePortrait({ landscape = false }: PlayerPhonePortraitPr
 
   const {
     queueListRef,
+    handleQueueLoad,
     canJumpToNowPlaying,
     handleJumpToNowPlaying,
-  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow, activeTab === 'queue', true);
 
   const queueListHeader = useMemo(
     () => (
@@ -412,6 +413,7 @@ export function PlayerPhonePortrait({ landscape = false }: PlayerPhonePortraitPr
                 {queueListHeader}
                 <FlashList
                   ref={queueListRef}
+                  onLoad={handleQueueLoad}
                   data={queue}
                   renderItem={renderQueueItem}
                   keyExtractor={keyExtractor}

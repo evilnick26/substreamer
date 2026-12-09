@@ -10,6 +10,7 @@ import { BackgroundPlaybackCard } from '../components/settings/BackgroundPlaybac
 import { DownloadingCard } from '../components/settings/DownloadingCard';
 import { EqualizerCard } from '../components/settings/EqualizerCard';
 import { LookaheadCacheCard } from '../components/settings/LookaheadCacheCard';
+import { QueueNavigationCard } from '../components/settings/QueueNavigationCard';
 import { PlaybackModeCard } from '../components/settings/PlaybackModeCard';
 import { RemoteControlsCard } from '../components/settings/RemoteControlsCard';
 import { ReplayGainCard } from '../components/settings/ReplayGainCard';
@@ -46,7 +47,10 @@ export function SettingsPlaybackScreen() {
   const crossfadeDurationMs = playbackSettingsStore((s) => s.crossfadeDurationMs);
   const replayGainMode = playbackSettingsStore((s) => s.replayGainMode);
 
+  const autoCentreQueue = playbackSettingsStore((s) => s.autoCentreQueue);
+
   const isDefault =
+    autoCentreQueue &&
     maxBitRate === null &&
     streamFormat === 'raw' &&
     !estimateContentLength &&
@@ -84,6 +88,7 @@ export function SettingsPlaybackScreen() {
         s.setLookaheadEnabled(true);
         s.setLookaheadCount(3);
         s.setPlaybackMode('gapless');
+        s.setAutoCentreQueue(true);
         s.setCrossfadeDurationMs(5000);
         s.setReplayGainMode('off');
         updateRemoteCapabilities();
@@ -107,6 +112,7 @@ export function SettingsPlaybackScreen() {
           <EqualizerCard />
           <ReplayGainCard />
           <PlaybackModeCard />
+          <QueueNavigationCard />
           <LookaheadCacheCard />
           <RemoteControlsCard />
           {/* Battery-optimization exemption — affects background playback, so it

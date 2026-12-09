@@ -237,9 +237,10 @@ export function PlayerTabletLandscape({
 
   const {
     queueListRef,
+    handleQueueLoad,
     canJumpToNowPlaying,
     handleJumpToNowPlaying,
-  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow, rightPanelMode === 'queue');
 
   const keyExtractor = useCallback(
     (item: Child, index: number) => `${item.id}-${index}`,
@@ -531,6 +532,7 @@ export function PlayerTabletLandscape({
                   <View style={styles.queueList}>
                     <FlashList
                       ref={queueListRef}
+                      onLoad={handleQueueLoad}
                       data={queue}
                       renderItem={renderQueueItem}
                       keyExtractor={keyExtractor}

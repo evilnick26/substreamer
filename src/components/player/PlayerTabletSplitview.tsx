@@ -100,9 +100,10 @@ export function PlayerTabletSplitview() {
 
   const {
     queueListRef,
+    handleQueueLoad,
     canJumpToNowPlaying,
     handleJumpToNowPlaying,
-  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow, true);
 
   const keyExtractor = useCallback(
     (item: Child, index: number) => `${item.id}-${index}`,
@@ -206,6 +207,7 @@ export function PlayerTabletSplitview() {
       <View style={styles.queueList}>
         <FlashList
           ref={queueListRef}
+          onLoad={handleQueueLoad}
           data={queue}
           renderItem={renderQueueItem}
           keyExtractor={keyExtractor}

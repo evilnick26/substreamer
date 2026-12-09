@@ -105,9 +105,10 @@ export const PlayerModeContent = memo(function PlayerModeContent({
 
   const {
     queueListRef,
+    handleQueueLoad,
     canJumpToNowPlaying,
     handleJumpToNowPlaying,
-  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow);
+  } = useQueueJump(currentTrackIndex, queue.length, closeOpenRow, mode === 'queue');
 
   const keyExtractor = useCallback(
     (item: Child, index: number) => `${item.id}-${index}`,
@@ -175,6 +176,7 @@ export const PlayerModeContent = memo(function PlayerModeContent({
           )}
           <FlashList
             ref={queueListRef}
+            onLoad={handleQueueLoad}
             data={queue}
             renderItem={renderQueueItem}
             keyExtractor={keyExtractor}
